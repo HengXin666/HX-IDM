@@ -91,14 +91,22 @@ case $SCEN in
 esac
 
 
-# CPU: schedstat run time (ns) summed over live threads; utime+stime ticks of the process as a cross-check.
-run_ns() { cat /proc/$PID/task/*/schedstat 2>/dev/null | awk '{s += $1} END {printf "%d", s / 1000000}'; }
+# Per thread: tid, run time (ns, schedstat), voluntary and involuntary switches. Deltas are summed over the threads
+# alive at both ends (a thread that ends inside the window drops out); utime+stime ticks of the whole process,
+# dead threads included, are the cross-check for CPU.
+threads_snap() {
+    for t in /proc/$PID/task/*; do
+        echo "${t##*/} $(awk '{print $1}' "$t/schedstat" 2>/dev/null) $(awk '$1 == "voluntary_ctxt_switches:" {v = $2} $1 == "nonvoluntary_ctxt_switches:" {n = $2} END {print v, n}' "$t/status" 2>/dev/null)"
+    done
+}
 ticks() { awk '{print $14 + $15}' "/proc/$PID/stat"; }
-sum_ctx() { cat /proc/$PID/task/*/status 2>/dev/null | awk -v k="$1" '$1 == k":" {s += $2} END {print s+0}'; }
 TCK=$(getconf CLK_TCK)
-MS0=$(run_ns); T0=$(ticks); V0=$(sum_ctx voluntary_ctxt_switches); N0=$(sum_ctx nonvoluntary_ctxt_switches)
+threads_snap > "$SCRATCH/t0"; T0=$(ticks)
 sleep "$SECS"
-MS1=$(run_ns); T1=$(ticks); V1=$(sum_ctx voluntary_ctxt_switches); N1=$(sum_ctx nonvoluntary_ctxt_switches)
+threads_snap > "$SCRATCH/t1"; T1=$(ticks)
+read -r MS V N < <(awk 'NR == FNR {ns[$1] = $2; v[$1] = $3; n[$1] = $4; next}
+    ($1 in ns) && NF == 4 {dns += $2 - ns[$1]; dv += $3 - v[$1]; dn += $4 - n[$1]}
+    END {printf "%d %d %d\n", dns / 1000000, dv, dn}' "$SCRATCH/t0" "$SCRATCH/t1")
 TASK=
 if [ "$SCEN" = paused ] || [ "$SCEN" = active ]; then
     TASK=$(curl -s -H "Authorization: Bearer m" "http://127.0.0.1:$APIPORT/api/v1/tasks" \
@@ -119,10 +127,10 @@ if command -v strace > /dev/null && [ "${NO_STRACE:-0}" != 1 ]; then
     sudo -n pkill -INT -P "$SPID" strace 2>/dev/null || sudo -n kill -INT "$SPID" 2>/dev/null || true
     sudo -n pkill -INT -f "strace -f -c -p $PID" 2>/dev/null || true
     wait "$SPID" 2>/dev/null || true
-    if [ -s "$SCRATCH/strace.txt" ]; then
+    if [ -e "$SCRATCH/strace.txt" ]; then
         WAKE=$(awk -v f="$SECS" -v w="$WSECS" '$NF ~ /^(poll|ppoll|epoll_wait|epoll_pwait|nanosleep|clock_nanosleep|select|pselect6|futex)$/ {s += $4} END {printf "%d", s * f / w}' "$SCRATCH/strace.txt")
         cp "$SCRATCH/strace.txt" "/tmp/hxidm-strace-$SCEN.txt"
     fi
 fi
 
-echo "$SCEN cpu_ms=$((MS1 - MS0)) cpu_ticks_ms=$(( (T1 - T0) * 1000 / TCK )) ctx_vol=$((V1 - V0)) ctx_invol=$((N1 - N0)) wakeups=$WAKE rss_kb=$RSS threads=$THR${TASK:+ task=$TASK}"
+echo "$SCEN cpu_ms=$MS cpu_ticks_ms=$(( (T1 - T0) * 1000 / TCK )) ctx_vol=$V ctx_invol=$N wakeups=$WAKE rss_kb=$RSS threads=$THR${TASK:+ task=$TASK}"

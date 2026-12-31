@@ -31,7 +31,8 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
   `Failed → Queued` on retry. Transitions are a table in `src/core/TaskStateMachine.cpp`, not scattered ifs.
 - `Segment` is the HTTP unit of work; `ProgressMap` is the protocol-neutral cell bar the UI draws
   (HTTP segments, BT pieces, HLS fragments all reduce to it).
-- `Job::saveState()` is an opaque resume blob; core persists it every 2 s and on pause/exit.
+- `Job::saveState()` is an opaque resume blob; core persists it every 2 s while the job runs and on pause/exit.
+  Nothing ticks while idle: see `docs/perf-resident.md`.
 - Seeding order (bt): the job emits `finished()` when the wanted payload is done (core: → `Completed`, event
   Completed), then `stateChanged(Seeding)` (`Completed → Seeding`, no second event), and `stateChanged(Completed)`
   when the ratio / time limit is reached (`Seeding → Completed`, job dropped).
