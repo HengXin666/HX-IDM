@@ -1,4 +1,6 @@
 #include "TestHttpServer.h"
+
+#include <QTimer>
 #include "rss.h"
 #include "rss_fixtures.h"
 
@@ -162,6 +164,38 @@ private slots:
         QCOMPARE(reloaded.feed(id)->filters.exclude, QStringLiteral("720p"));
         QVERIFY(reloaded.removeFeed(id));
         QVERIFY(reloaded.feeds().isEmpty());
+    }
+
+    void autoRefreshSleepsUntilTheNextDueFeed()
+    {
+        TestHttpServer srv;
+        srv.route("/feed.xml", rssDoc(rssItem("e1", "Show.S01E01", 2000)), "application/rss+xml");
+        QTemporaryDir dir;
+        RecordingTasks tasks;
+        RssService rss(tasks, dir.filePath("rss.json"));
+        auto activeTimers = [&rss] {
+            const auto timers = rss.findChildren<QTimer *>();
+            return std::count_if(timers.begin(), timers.end(), [](QTimer *t) { return t->isActive(); });
+        };
+        rss.setAutoRefresh(true);
+        QVERIFY(!rss.nextRefresh());   // no feed: nothing to wake for
+        QCOMPARE(activeTimers(), 0);
+
+        FeedConfig cfg;
+        cfg.url = QUrl(srv.url("/feed.xml"));
+        cfg.intervalMinutes = 30;
+        QSignalSpy updated(&rss, &RssService::feedUpdated);
+        const QString id = rss.addFeed(cfg);   // never fetched: due now
+        QVERIFY(updated.wait(5000));
+        QTRY_VERIFY(rss.nextRefresh().has_value());
+        const qint64 wait = QDateTime::currentDateTimeUtc().secsTo(*rss.nextRefresh());
+        QVERIFY2(wait > 29 * 60 && wait <= 30 * 60, qPrintable(QString::number(wait)));
+        QCOMPARE(activeTimers(), 1);
+
+        rss.setAutoRefresh(false);
+        QCOMPARE(activeTimers(), 0);
+        QVERIFY(!rss.nextRefresh());
+        QVERIFY(rss.removeFeed(id));
     }
 };
 

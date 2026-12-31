@@ -17,6 +17,7 @@ namespace hxidm::rss {
 namespace {
 
 constexpr int kMaxItemsPerFeed = 1000;
+constexpr qint64 kMaxSleepMs = 3'600'000;   // monotonic timers stall across suspend: re-check hourly at most
 
 RssService::Storage fileStorage(const QString &path)
 {
@@ -39,8 +40,9 @@ RssService::Storage fileStorage(const QString &path)
 RssService::RssService(TaskManager &tasks, Storage storage, QObject *parent)
     : QObject(parent), m_tasks(tasks), m_storage(std::move(storage)), m_nam(new QNetworkAccessManager(this))
 {
-    m_timer.setInterval(60 * 1000);
+    m_timer.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &RssService::tick);
+    connect(this, &RssService::feedsChanged, this, &RssService::armRefresh);
     load();
 }
 
@@ -136,22 +138,57 @@ void RssService::fetchNow(const QString &id)
 
 void RssService::setAutoRefresh(bool on)
 {
-    if (on) {
-        m_timer.start();
+    m_autoRefresh = on;
+    if (on)
         tick();
-    } else {
+    else
         m_timer.stop();
-    }
 }
+
+namespace {
+QDateTime dueAt(const FeedConfig &c, const FeedStatus &s)
+{
+    return s.lastFetch.isValid() ? s.lastFetch.addSecs(qint64(std::max(1, c.intervalMinutes)) * 60) : QDateTime();
+}
+} // namespace
 
 void RssService::tick()
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
     for (Feed &f : m_feeds) {
-        const qint64 due = qint64(std::max(1, f.config.intervalMinutes)) * 60;
-        if (f.config.enabled && (!f.status.lastFetch.isValid() || f.status.lastFetch.secsTo(now) >= due))
+        const QDateTime due = dueAt(f.config, f.status);
+        if (f.config.enabled && (!due.isValid() || due <= now))
             fetch(f);
     }
+    armRefresh();
+}
+
+std::optional<QDateTime> RssService::nextRefresh() const
+{
+    if (!m_autoRefresh)
+        return std::nullopt;
+    std::optional<QDateTime> next;
+    for (const Feed &f : m_feeds) {
+        if (!f.config.enabled || !f.config.url.isValid() || m_inFlight.contains(f.config.id))   // in flight: re-armed when it lands
+            continue;
+        QDateTime due = dueAt(f.config, f.status);
+        if (!due.isValid())
+            due = QDateTime::currentDateTimeUtc();
+        if (!next || due < *next)
+            next = due;
+    }
+    return next;
+}
+
+void RssService::armRefresh()
+{
+    const auto next = nextRefresh();
+    if (!next) {
+        m_timer.stop();
+        return;
+    }
+    const qint64 ms = std::clamp<qint64>(QDateTime::currentDateTimeUtc().msecsTo(*next), 0, kMaxSleepMs);
+    m_timer.start(std::chrono::milliseconds(ms + (ms > 0 ? 500 : 0)));   // just past due: tick sees it due
 }
 
 void RssService::fetch(Feed &feed)
@@ -172,6 +209,7 @@ void RssService::fetch(Feed &feed)
         if (!f)
             return;
         f->status.lastFetch = QDateTime::currentDateTimeUtc();
+        armRefresh();
         ParsedFeed parsed;
         if (reply->error() != QNetworkReply::NoError)
             parsed.error = reply->errorString();

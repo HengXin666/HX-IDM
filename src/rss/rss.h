@@ -85,7 +85,9 @@ public:
     QList<FeedItem> items(const QString &id) const;   // newest first
 
     void fetchNow(const QString &id = {});         // empty = every enabled feed
-    void setAutoRefresh(bool on);                  // checks every minute which feeds are due
+    void setAutoRefresh(bool on);                  // fetches each enabled feed when its interval is due
+    // When the auto-refresh timer next fires (nullopt: off, or no enabled feed). Sleeps one-shot until then.
+    std::optional<QDateTime> nextRefresh() const;
     int downloadAllEligible(const QString &id = {});   // returns tasks added
     bool downloadItem(const QString &feedId, const QString &guid);
 
@@ -108,6 +110,7 @@ private:
     void merge(const QString &id, const ParsedFeed &parsed);
     bool download(Feed &feed, FeedItem &item);
     void tick();
+    void armRefresh();
     void load();
     void save() const;
 
@@ -116,7 +119,8 @@ private:
     QList<Feed> m_feeds;
     QSet<QString> m_inFlight;
     QNetworkAccessManager *m_nam;
-    QTimer m_timer;
+    QTimer m_timer{this};
+    bool m_autoRefresh = false;
 };
 
 } // namespace hxidm::rss
