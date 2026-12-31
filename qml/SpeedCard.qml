@@ -39,7 +39,7 @@ Rectangle {
         }
         SpeedGraph {
             Layout.fillWidth: true
-            chartHeight: 44
+            chartHeight: 64
             down: app.downHistory
             up: app.upHistory
             windowSeconds: 60
