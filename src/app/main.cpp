@@ -8,9 +8,11 @@
 //                                         (QT_QPA_PLATFORM=offscreen works; motion is reduced for final states;
 //                                         without --demo the real core runs on a scratch data dir)
 //   hxidm --native-messaging             browser native messaging host (also Chrome / Firefox launch args):
-//                                         forwards to the running app's REST API (api/port, api/token)
+//                                         hands downloads to the running app (started hidden when none runs),
+//                                         the REST API (api/port, api/token) only as a fallback
 #include "AppController.h"
 #include "DemoTaskManager.h"
+#include "NativeBridge.h"
 #include "Screenshooter.h"
 #include "SingleInstance.h"
 #include "TrayController.h"
@@ -34,7 +36,8 @@
 using namespace hxidm::app;
 
 namespace {
-// Before any GUI: the browser talks to this process over stdin / stdout only.
+// Before any GUI: the browser talks to this process over stdin / stdout only. Downloads go to the running app over
+// its SingleInstance socket (the app is started hidden when none runs), the REST API only when that fails.
 int runNativeHost(int argc, char *argv[])
 {
     QCoreApplication host(argc, argv);
@@ -42,8 +45,17 @@ int runNativeHost(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("HX"));
     const AppSettings settings;
     const QUrl base(QStringLiteral("http://127.0.0.1:%1").arg(settings.value(QStringLiteral("api/port")).toUInt()));
-    return hxidm::api::runNativeMessagingHost(
-        hxidm::api::ApiClient(base, settings.value(QStringLiteral("api/token")).toString()));
+    const hxidm::api::ApiClient client(base, settings.value(QStringLiteral("api/token")).toString());
+    const QString instance = SingleInstance::serverName();
+    NativeBridgeDeps deps{.deliver = [instance](const InstanceRequest &r) { return SingleInstance::send(instance, r); },
+                          .launch = launchResidentApp};
+    if (settings.value(QStringLiteral("api/enabled")).toBool())
+        deps.rest = hxidm::api::restForwardingHandler(client);
+    QFile in, out;
+    if (!in.open(stdin, QIODevice::ReadOnly | QIODevice::Unbuffered)
+        || !out.open(stdout, QIODevice::WriteOnly | QIODevice::Unbuffered))
+        return 1;
+    return hxidm::api::runNativeHost(in, out, nativeBridgeHandler(std::move(deps)));
 }
 
 bool hasArg(const QStringList &args, QLatin1StringView name)
@@ -227,6 +239,7 @@ int main(int argc, char *argv[])
         QObject::connect(&instance, &SingleInstance::received, &ui, [&](const InstanceRequest &req) {
             if (!req.urls.isEmpty())
                 controller.add(req.urls.join(QLatin1Char('\n')), {}, {}, {});
+            addHandedOffTasks(runtime->tasks(), req.tasks);   // from the browser extension, via --native-messaging
             if (req.hide)
                 ui.sendToBackground();
             else if (req.show)

@@ -28,6 +28,10 @@ target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http 
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
 add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
 
+# NativeBridge: `hxidm --native-messaging` hands browser downloads to the running app (SingleInstance, then REST).
+qt_add_library(hxidm_nativebridge STATIC NativeBridge.h NativeBridge.cpp)
+target_link_libraries(hxidm_nativebridge PUBLIC hxidm_appmodels hxidm_api)
+
 # FilePicker: every file / folder pick goes through the xdg portal (HX-Erabu), then hx-pick, then Qt's dialog.
 find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Qml)
 qt_add_library(hxidm_filepicker STATIC PickRequest.h PortalFileChooser.h PortalFileChooser.cpp FilePicker.h FilePicker.cpp)
@@ -59,7 +63,7 @@ foreach(size 16 22 24 32 48 64 128 256 512)
     list(APPEND _icon_files ${CMAKE_SOURCE_DIR}/packaging/icons/hx-idm-${size}.png)
 endforeach()
 qt_add_resources(hxidm "hxidm_icons" PREFIX "/icons" BASE ${CMAKE_SOURCE_DIR}/packaging/icons FILES ${_icon_files})
-target_link_libraries(hxidm PRIVATE hxidm_wiring hxidm_filepicker Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(hxidm PRIVATE hxidm_wiring hxidm_nativebridge hxidm_filepicker Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
 hxui_link(hxidm)
 
 if(HXIDM_BUILD_TESTS)
@@ -72,6 +76,12 @@ if(HXIDM_BUILD_TESTS)
     target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_single_instance COMMAND tst_singleinstance)
     set_tests_properties(app_single_instance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+    # The native messaging host end to end: framed stdin/stdout -> NativeBridge -> a real SingleInstance socket.
+    qt_add_executable(tst_nativebridge tests/tst_nativebridge.cpp)
+    target_link_libraries(tst_nativebridge PRIVATE hxidm_nativebridge Qt6::Test)
+    add_test(NAME app_native_bridge COMMAND tst_nativebridge)
+    set_tests_properties(app_native_bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
     # FilePicker against a fake org.freedesktop.portal.Desktop on a private session bus.
     find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
