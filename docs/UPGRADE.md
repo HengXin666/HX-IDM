@@ -22,7 +22,9 @@ Migrations add, never drop or rename, within one release; a removal waits for th
 ## Shutdown
 
 SIGTERM, SIGINT and SIGHUP pause every download, save its resume data and exit 0. While a download runs its resume
-data is also saved every 2 s, so even a SIGKILL loses at most that much.
+data is also saved every 2 s, so even a SIGKILL loses at most that much. `hx-idm.service` uses `KillMode=mixed`:
+under FUSE hxidm is the main process and gets the SIGTERM alone, while the AppImage's FUSE helper (which unmounts on
+SIGTERM) stays until hxidm has exited.
 
 ## Restart and rollback
 

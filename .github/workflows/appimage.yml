@@ -149,17 +149,27 @@ jobs:
             echo "::error::the UI did not load from the AppImage"
             exit 1
           fi
-          # resident start: still running after 8 s, then SIGTERM (as systemctl stop) saves and exits 0;
-          # every bundled plugin loaded
+          # resident start: still running after 8 s (timeout's 124), every bundled plugin loaded
           set +e
-          dbus-run-session -- timeout --preserve-status -s TERM 8 "${app}" --start-hidden > resident.log 2>&1
+          dbus-run-session -- timeout 8 "${app}" --start-hidden > resident.log 2>&1
           rc=$?
           set -e
           cat resident.log
-          [ "${rc}" -eq 0 ] || { echo "::error::--start-hidden ended with ${rc} on SIGTERM (want 0)"; exit 1; }
+          [ "${rc}" -eq 124 ] || { echo "::error::--start-hidden exited with ${rc}"; exit 1; }
           if grep -E 'hxidm\.plugin: plugin .* failed' resident.log; then
             echo "::error::a bundled plugin failed to load"; exit 1
           fi
+          # SIGTERM, as systemctl stop sends it to the main process: pause, save, exit 0. Run unpacked so the signal
+          # reaches hxidm, not the extract-and-run wrapper (under FUSE hxidm is the main process itself)
+          (cd "${scratch}" && "${app}" --appimage-extract > /dev/null)
+          set +e
+          dbus-run-session -- timeout --preserve-status -s TERM 8 "${scratch}/squashfs-root/AppRun" --start-hidden \
+            > sigterm.log 2>&1
+          rc=$?
+          set -e
+          cat sigterm.log
+          [ "${rc}" -eq 0 ] || { echo "::error::SIGTERM ended hxidm with ${rc} (want 0)"; exit 1; }
+          grep -q 'termination signal: saving and quitting' sigterm.log || { echo "::error::SIGTERM not handled"; exit 1; }
           # a task database newer than this build: exit 78 with the reason, file untouched
           db="$(find "${XDG_DATA_HOME}" -name hxidm.sqlite | head -n1)"
           [ -n "${db}" ] || { echo "::error::the resident run left no hxidm.sqlite"; exit 1; }

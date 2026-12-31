@@ -13,6 +13,9 @@ Restart=on-failure
 RestartSec=3
 # 78: the database is newer than this build; restarting would not help (src/app/main.cpp)
 RestartPreventExitStatus=78
+# SIGTERM to hxidm only (it pauses and saves); the AppImage's FUSE helper unmounts on SIGTERM and would pull the
+# files out from under that shutdown, so it is left to exit with hxidm and only killed if it does not
+KillMode=mixed
 Slice=app.slice
 MemoryHigh=150M
 
