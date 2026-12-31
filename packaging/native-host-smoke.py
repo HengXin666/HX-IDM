@@ -64,10 +64,11 @@ def main():
     print("ping after start:", ping)
     assert ping.get("ok") is True and ping.get("running") is True, ping
 
+    local = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 127.0.0.1 never goes through a proxy
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/tasks", headers={"Authorization": f"Bearer {token}"})
     for _ in range(40):
         try:
-            tasks = json.load(urllib.request.urlopen(req, timeout=2))
+            tasks = json.load(local.open(req, timeout=2))
             if any(t.get("url") == SMOKE_URL and t.get("fileName") == "smoke.bin" for t in tasks):
                 print("task in HX-IDM:", [t["url"] for t in tasks])
                 return 0

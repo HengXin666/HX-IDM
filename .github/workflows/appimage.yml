@@ -136,7 +136,7 @@ jobs:
           dbus-run-session -- python3 packaging/native-host-smoke.py \
             "${HOME}/.mozilla/native-messaging-hosts/org.hx.idm.json" hx-idm@hengxin666 17899 native-smoke
           rc=$?
-          pkill -f -- '--start-hidden'
+          pkill -f 'hxidm --start-hidden'
           set -e
           [ "${rc}" -eq 0 ] || { echo "::error::native messaging host smoke test failed"; exit 1; }
 
