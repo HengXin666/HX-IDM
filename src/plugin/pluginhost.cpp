@@ -369,7 +369,11 @@ QString PluginHost::upstreamPluginFor(const QUrl &url) const
         if (!e->record.enabled || !e->instance || upstreamsOf(*e).isEmpty())
             continue;
         const QList<Resolver *> resolvers = e->instance->resolvers();
-        if (std::any_of(resolvers.begin(), resolvers.end(), [&](Resolver *r) { return r->matches(url); }))
+        const QList<Engine *> engines = e->instance->engines();   // a site plugin can be an engine (share -> job)
+        TaskSpec spec;
+        spec.source = url.toString();
+        if (std::any_of(resolvers.begin(), resolvers.end(), [&](Resolver *r) { return r->matches(url); })
+            || std::any_of(engines.begin(), engines.end(), [&](Engine *g) { return g->score(spec) > 0; }))
             return e->record.info.id;
     }
     return {};

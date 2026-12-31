@@ -66,7 +66,7 @@ public:
     // The plugin's own probeUpstream() when it has one, else the declared HTTP probe with the plugin's cookie.
     // Finishes on the host's thread. A disabled plugin answers Unknown without any request.
     QFuture<UpstreamStatus> probeUpstream(const QString &pluginId, const QString &upstreamId);
-    // First enabled plugin that declares upstreams and has a resolver taking this url; empty when none.
+    // First enabled plugin that declares upstreams and has a resolver or engine taking this url; empty when none.
     QString upstreamPluginFor(const QUrl &url) const;
     void setProbeTimeout(std::chrono::milliseconds timeout);
 
