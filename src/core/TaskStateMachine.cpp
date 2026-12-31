@@ -35,6 +35,7 @@ constexpr std::array kTable{
     Transition{S::Downloading, E::Verify, S::Verifying},
     Transition{S::Downloading, E::Seed, S::Seeding},
     Transition{S::Verifying, E::Seed, S::Seeding},
+    Transition{S::Completed, E::Seed, S::Seeding},   // bt: finished() first, then stateChanged(Seeding)
     Transition{S::Downloading, E::Complete, S::Completed},
     Transition{S::Verifying, E::Complete, S::Completed},
     Transition{S::Seeding, E::Complete, S::Completed},

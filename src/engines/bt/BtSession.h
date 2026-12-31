@@ -27,6 +27,8 @@ public:
 
     lt::torrent_handle add(lt::add_torrent_params params, BtJob *owner, lt::error_code &ec);
     void detach(const lt::torrent_handle &handle, bool deleteFiles);
+    // Session-wide rate limits mirrored from Bandwidth::globalLimit(); 0 = the construction setting.
+    void setRateLimits(qint64 down, qint64 up);
 
 private:
     void pump();
@@ -39,6 +41,7 @@ private:
     std::unordered_map<lt::torrent_handle, BtJob *> m_jobs;
     QTimer m_pump;
     int m_tick = 0;
+    std::pair<qint64, qint64> m_rateLimits{-1, -1};
 };
 
 } // namespace hxidm::bt

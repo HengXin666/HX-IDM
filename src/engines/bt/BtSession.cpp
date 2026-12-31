@@ -3,6 +3,7 @@
 #include "BtJob.h"
 
 #include <QDir>
+#include <algorithm>
 #include <QFile>
 #include <QSaveFile>
 
@@ -125,6 +126,19 @@ void BtSession::pump()
                 it->second->onAlert(ta);
         }
     }
+}
+
+void BtSession::setRateLimits(qint64 down, qint64 up)
+{
+    const std::pair<qint64, qint64> next{down > 0 ? down : m_options.downloadRateLimit,
+                                         up > 0 ? up : m_options.uploadRateLimit};
+    if (next == m_rateLimits)
+        return;
+    m_rateLimits = next;
+    lt::settings_pack p;
+    p.set_int(lt::settings_pack::download_rate_limit, int(std::clamp<qint64>(next.first, 0, INT_MAX)));
+    p.set_int(lt::settings_pack::upload_rate_limit, int(std::clamp<qint64>(next.second, 0, INT_MAX)));
+    m_session.apply_settings(std::move(p));
 }
 
 } // namespace hxidm::bt

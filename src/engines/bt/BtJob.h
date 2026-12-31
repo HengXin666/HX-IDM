@@ -41,6 +41,7 @@ public:
     QList<FileEntry> files() const override;
     void setFileWanted(qint32 index, bool wanted) override;
     void setMaxConnections(int n) override;
+    void addMirror(const QString &url) override;   // BEP 19 web seed on the live handle
     QByteArray saveState() const override;   // latest resume blob; also asks libtorrent for a fresher one
 
     Phase phase() const { return m_phase; }
@@ -92,6 +93,7 @@ private:
     QTimer m_selectionPoll;
     std::int64_t m_lastPayload = -1;
     int m_bandwidthLimit = 0;   // handle download limit imposed by ctx.bandwidth feedback, 0 = none
+    int m_handleLimit = -1;     // last value set on the handle (tightest of options, task limit, feedback)
 };
 
 } // namespace hxidm::bt

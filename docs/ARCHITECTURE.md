@@ -32,6 +32,12 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
 - `Segment` is the HTTP unit of work; `ProgressMap` is the protocol-neutral cell bar the UI draws
   (HTTP segments, BT pieces, HLS fragments all reduce to it).
 - `Job::saveState()` is an opaque resume blob; core persists it every 2 s and on pause/exit.
+- Seeding order (bt): the job emits `finished()` when the wanted payload is done (core: → `Completed`, event
+  Completed), then `stateChanged(Seeding)` (`Completed → Seeding`, no second event), and `stateChanged(Completed)`
+  when the ratio / time limit is reached (`Seeding → Completed`, job dropped).
+- Selection: while `Selecting`, `TaskManager::resolveSelection` calls `Job::setFileWanted(i, false)` for unpicked
+  entries, `setFileWanted(i, true)` for picked ones in the user's order, then `start()`. bt reads it as file
+  priorities; HLS/DASH take the first wanted index as the variant and continue on their own.
 
 ## 3. Engines (`include/hxidm/engine.h`)
 
@@ -42,6 +48,11 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
 | `hls` / `dash` | src/engines/media | W8 | m3u8 master/variant, AES-128 decrypt, fragment parallelism over the http engine's fetcher, variant selection, mux via ffmpeg if found (hook), DASH MPD basic. |
 
 `Registry::engineFor` picks `spec.engine` if set, else the highest `score()`. A plugin can outrank `http` for one site.
+
+`Job::addMirror(url)` adds a source to a live job (`TaskManager::addMirror` forwards it; the spec keeps it for later
+jobs): http probes it and uses it as another segment source, bt calls `add_url_seed`.
+`Bandwidth::globalLimit()` / `taskLimit(id)` read back the limits; bt sets libtorrent's session and handle limits
+from them exactly and still charges moved bytes to the buckets so http and bt share the global budget.
 
 ## 4. Plugins (`include/hxidm/plugin.h`, src/plugin, owner W4)
 
@@ -96,3 +107,16 @@ HX-UI-Qt via FetchContent pinned tag. Targets: one static lib per module (`hxidm
 | W6 | HX-UI-Qt components + PR | HX-UI-Qt repo only |
 | W7 | REST, aria2 RPC, MCP, CLI, browser extension + native host | src/api, cli/, browser/, tests/api |
 | W8 | HLS/DASH engine, RSS, webhooks hook, post-processing hooks | src/engines/media, src/rss, src/hooks, tests/media |
+
+## 10. Deferred contract proposals
+
+Accepted and applied: `Job::addMirror` (W2 #3, W3 #2), `Bandwidth::globalLimit/taskLimit` (W2 #1, W7 #2),
+finished → Seeding order (W2 #2), selection via `setFileWanted` (W8 #1), `stateName` (W3 #1, W7 #4, W8 #2).
+Deferred, as written in `docs/proposals/`:
+- W3 #3: `Bandwidth::acquireUpload` on the interface (upload stays libtorrent-shaped).
+- W5 #1: peers / trackers / task log on `TaskSnapshot` (app builds a log from events).
+- W5 #2, W7 #1: a `PluginHost` interface in the contract (app wires `PluginHost` directly in `src/app/wiring.cpp`).
+- W5 #3: `TaskManager::preview(TaskSpec)`.
+- W5 #4: core honouring `options.wantedIndices` at add time (app answers `Selecting` itself).
+- W5 #5: an RSS interface in services.h (app talks to `hxidm::rss::RssService` directly).
+- W7 #3: `PendingSelection { requestId, kind, options }` on `TaskSnapshot`.

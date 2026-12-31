@@ -89,15 +89,26 @@ bool Downloader::prepare(bool fresh)
     rows_ = kept ? saved->rows : initialTable(remote_.total, remote_.ranges, shared_.maxConnections);
     sources_ = {Source{remote_.url}};
     if (remote_.ranges)
-        probeMirrors();
+        probeMirrors(ctx_.spec.mirrors);
     cb_.metadata(fileName_, remote_.total);
     publish();
     return true;
 }
 
-void Downloader::probeMirrors()
+void Downloader::takeNewMirrors()
 {
-    for (const QString &m : ctx_.spec.mirrors) {
+    QStringList urls;
+    {
+        std::lock_guard lock(shared_.mutex);
+        urls.swap(shared_.newMirrors);
+    }
+    if (!urls.isEmpty() && remote_.ranges)
+        probeMirrors(urls);
+}
+
+void Downloader::probeMirrors(const QStringList &urls)
+{
+    for (const QString &m : urls) {
         ProbeResult r = probe(m, opts_, shared_.stop);
         const auto *info = std::get_if<RemoteInfo>(&r);
         const bool etagMismatch = info && !info->etag.isEmpty() && !remote_.etag.isEmpty() && info->etag != remote_.etag;
@@ -149,6 +160,7 @@ Downloader::LoopExit Downloader::loop()
             return abortAll(), LoopExit::Failed;
         if (pending_ == LoopExit::Restart)
             return abortAll(), LoopExit::Restart;
+        takeNewMirrors();
         const auto now = Clock::now();
         cfg_.maxConnections = remote_.ranges ? shared_.maxConnections.load() : 1;
         cfg_.canSplit = remote_.ranges;

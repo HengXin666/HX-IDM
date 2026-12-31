@@ -33,8 +33,11 @@ public:
 
     virtual TaskProgress progress() const = 0;          // cheap; polled by TaskManager at 4 Hz
     virtual QList<FileEntry> files() const { return {}; }
+    // While Selecting, core calls this for each chosen index and then start(): bt file choice, HLS variant choice.
     virtual void setFileWanted(qint32 /*index*/, bool /*wanted*/) {}
     virtual void setMaxConnections(int /*n*/) {}
+    // Extra source for the same bytes on a live job (http: another mirror; bt: BEP 19 web seed, add_url_seed).
+    virtual void addMirror(const QString & /*url*/) {}
     virtual QByteArray saveState() const = 0;          // opaque, persisted by core, handed back in JobContext
 
 signals:
@@ -42,7 +45,9 @@ signals:
     void metadataReady(QString displayName, qint64 total);
     void selectionRequired(QList<hxidm::FileEntry> options);  // -> TaskState::Selecting
     void failed(hxidm::TaskError error);
-    void finished();                                    // payload complete and verified
+    // Payload complete and verified. An engine that keeps seeding emits stateChanged(Seeding) right after and
+    // stateChanged(Completed) when its ratio / time limit is reached (bt).
+    void finished();
 };
 
 class Engine {

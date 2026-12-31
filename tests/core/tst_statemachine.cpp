@@ -33,7 +33,8 @@ std::optional<S> expected(S from, E ev)
     case E::Pause: return live && from != S::Paused ? std::optional(S::Paused) : std::nullopt;
     case E::Verify: return from == S::Downloading ? std::optional(S::Verifying) : std::nullopt;
     case E::Seed:
-        return from == S::Downloading || from == S::Verifying ? std::optional(S::Seeding) : std::nullopt;
+        return from == S::Downloading || from == S::Verifying || from == S::Completed ? std::optional(S::Seeding)
+                                                                                      : std::nullopt;
     case E::Complete:
         return from == S::Downloading || from == S::Verifying || from == S::Seeding ? std::optional(S::Completed)
                                                                                      : std::nullopt;

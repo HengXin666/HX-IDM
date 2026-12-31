@@ -191,11 +191,22 @@ void TaskManagerImpl::onJobState(TaskId id, TaskState s)
         return;
     switch (s) {
     case TaskState::Verifying: fire(*t, StateEvent::Verify); break;
-    case TaskState::Seeding:
-        if (fire(*t, StateEvent::Seed))
+    case TaskState::Seeding: {
+        const bool announced = t->snap().state == TaskState::Completed;   // finished() came first
+        if (fire(*t, StateEvent::Seed) && !announced)
             publish(TaskEvent::Kind::Completed, *t);
         break;
-    case TaskState::Completed: onJobFinished(id); break;
+    }
+    case TaskState::Completed:
+        if (t->snap().state == TaskState::Seeding) {   // seed ratio / time reached
+            if (t->job)
+                t->rec.resume = t->job->saveState();
+            if (fire(*t, StateEvent::Complete))
+                t->job.reset();
+        } else if (t->snap().state != TaskState::Completed) {
+            onJobFinished(id);
+        }
+        break;
     case TaskState::Paused:
         if (fire(*t, StateEvent::Pause))
             publish(TaskEvent::Kind::Paused, *t);
@@ -245,8 +256,13 @@ void TaskManagerImpl::onJobFinished(TaskId id)
     }
     if (!fire(*t, StateEvent::Complete))
         return;
-    t->job.reset();
     publish(TaskEvent::Kind::Completed, *t);
+    // Keep the job for this turn: a seeding engine follows finished() with stateChanged(Seeding) at once.
+    QTimer::singleShot(0, this, [this, id, generation = t->generation] {
+        Task *t = find(id);
+        if (t && t->generation == generation && t->snap().state == TaskState::Completed)
+            t->job.reset();
+    });
 }
 
 void TaskManagerImpl::resolveSelection(TaskId id, QList<qint32> wanted)
@@ -258,11 +274,15 @@ void TaskManagerImpl::resolveSelection(TaskId id, QList<qint32> wanted)
         failTask(*t, {TaskError::Kind::Cancelled, QStringLiteral("nothing selected"), false});
         return;
     }
-    if (t->items.isEmpty()) {   // engine-level selection (torrent files)
+    if (t->items.isEmpty()) {   // engine-level selection: torrent files, HLS/DASH variant
         for (auto &f : t->snap().files) {
             f.wanted = wanted.contains(f.index);
+            if (t->job && !f.wanted)
+                t->job->setFileWanted(f.index, false);
+        }
+        for (qint32 i : wanted) {   // in the user's order: a variant job takes the first wanted index
             if (t->job)
-                t->job->setFileWanted(f.index, f.wanted);
+                t->job->setFileWanted(i, true);
         }
         if (t->job && fire(*t, StateEvent::SelectFiles))
             t->job->start();

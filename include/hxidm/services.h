@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <chrono>
+#include <utility>
 
 namespace hxidm {
 
@@ -19,6 +20,9 @@ public:
     // Returns how many of `want` bytes may be consumed now (>= 0). Never blocks.
     virtual qint64 acquire(TaskId id, qint64 want) = 0;
     virtual std::chrono::milliseconds retryAfter(TaskId id) const = 0;
+    // Read-back of what is set, so an engine with its own shaper (libtorrent) mirrors it exactly. 0 = unlimited.
+    virtual std::pair<qint64, qint64> globalLimit() const = 0;   // {down, up} bytes/s
+    virtual qint64 taskLimit(TaskId id) const = 0;               // down bytes/s
 };
 
 // Every engine, resolver, accelerator and hook, built-in or plugin.

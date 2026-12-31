@@ -21,6 +21,8 @@ public:
     void setTaskLimit(TaskId id, qint64 downBytesPerSec) override;
     qint64 acquire(TaskId id, qint64 want) override;
     std::chrono::milliseconds retryAfter(TaskId id) const override;
+    std::pair<qint64, qint64> globalLimit() const override;
+    qint64 taskLimit(TaskId id) const override;
 
     void setQueueLimit(const QString &queue, qint64 downBytesPerSec);
     void setTaskQueue(TaskId id, const QString &queue);

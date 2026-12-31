@@ -47,8 +47,14 @@ void HttpJob::start()
         std::lock_guard lock(shared_.mutex);
         blob = shared_.state;
     }
-    worker_ = std::thread([this, blob, cb = callbacks()] {
-        Downloader(ctx_, opts_, blob, shared_, cb).run();
+    JobContext ctx;
+    {
+        std::lock_guard lock(shared_.mutex);
+        ctx = ctx_;
+        shared_.newMirrors.clear();   // the new run probes every mirror in ctx
+    }
+    worker_ = std::thread([this, ctx, blob, cb = callbacks()] {
+        Downloader(ctx, opts_, blob, shared_, cb).run();
     });
 }
 
@@ -68,6 +74,15 @@ void HttpJob::pause()
     stopWorker();
     if (phase_ == Phase::Paused)
         QMetaObject::invokeMethod(this, [this] { emit stateChanged(TaskState::Paused); }, Qt::QueuedConnection);
+}
+
+void HttpJob::addMirror(const QString &url)
+{
+    std::lock_guard lock(shared_.mutex);
+    if (url.isEmpty() || ctx_.spec.mirrors.contains(url))
+        return;
+    ctx_.spec.mirrors.append(url);
+    shared_.newMirrors.append(url);
 }
 
 void HttpJob::cancel(bool deleteFiles)

@@ -12,6 +12,8 @@ public:
     void setTaskLimit(TaskId, qint64) override {}
     qint64 acquire(TaskId, qint64 want) override { return want; }
     std::chrono::milliseconds retryAfter(TaskId) const override { return std::chrono::milliseconds(0); }
+    std::pair<qint64, qint64> globalLimit() const override { return {down_, up_}; }
+    qint64 taskLimit(TaskId) const override { return 0; }
     qint64 downLimit() const { return down_; }
 private:
     qint64 down_ = 0, up_ = 0;

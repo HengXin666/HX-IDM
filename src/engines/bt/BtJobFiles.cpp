@@ -1,5 +1,6 @@
 // BtJob: file selection, progress read-out and the Bandwidth feedback loop. Lifecycle lives in BtJob.cpp.
 #include "BtJob.h"
+#include "BtSession.h"
 
 #include "PieceMap.h"
 
@@ -102,26 +103,44 @@ void BtJob::setFileWanted(qint32 index, bool wanted)
     m_handle.file_priority(lt::file_index_t(index), wanted ? lt::default_priority : lt::dont_download);
 }
 
+void BtJob::addMirror(const QString &url)
+{
+    if (url.isEmpty() || m_opts.webSeeds.contains(url))
+        return;
+    m_opts.webSeeds.append(url);
+    if (m_handle.is_valid())
+        m_handle.add_url_seed(url.toStdString());
+}
+
+namespace {
+qint64 tighter(qint64 a, qint64 b) { return a > 0 && (b <= 0 || a < b) ? a : b; }   // 0 = unlimited
+} // namespace
+
+// Global and per-task limits are read back from Bandwidth and set on libtorrent exactly; the bytes libtorrent
+// moved are still charged to the buckets so http jobs share the global budget and queue limits hold.
 void BtJob::applyBandwidth()
 {
     if (!m_ctx.bandwidth || !m_hasStatus || !m_handle.is_valid())
         return;
+    const auto [globalDown, globalUp] = m_ctx.bandwidth->globalLimit();
+    m_session->setRateLimits(globalDown, globalUp);
+    const qint64 own = tighter(m_opts.downloadLimit, m_ctx.bandwidth->taskLimit(m_ctx.id));
     const std::int64_t total = m_status.total_payload_download;
     const qint64 used = m_lastPayload < 0 ? 0 : qint64(total - m_lastPayload);
     m_lastPayload = total;
-    if (used <= 0)
-        return;
-    const qint64 granted = m_ctx.bandwidth->acquire(m_ctx.id, used);
     int next = m_bandwidthLimit;
-    if (granted < used)
-        next = std::max(kMinBandwidthLimit, clampLimit(granted));
-    else if (m_bandwidthLimit > 0)
-        next = m_bandwidthLimit > kBandwidthReleaseAbove / 2 ? 0 : m_bandwidthLimit * 3 / 2;
-    if (next == m_bandwidthLimit)
-        return;
+    if (used > 0) {
+        const qint64 granted = m_ctx.bandwidth->acquire(m_ctx.id, used);
+        if (granted < used)
+            next = std::max(kMinBandwidthLimit, clampLimit(granted));
+        else if (m_bandwidthLimit > 0)
+            next = m_bandwidthLimit > kBandwidthReleaseAbove / 2 ? 0 : m_bandwidthLimit * 3 / 2;
+    }
+    const int limit = clampLimit(tighter(own, next));
     m_bandwidthLimit = next;
-    const int own = clampLimit(m_opts.downloadLimit);
-    const int limit = own > 0 && (next == 0 || own < next) ? own : next;
+    if (limit == m_handleLimit)
+        return;
+    m_handleLimit = limit;
     m_handle.set_download_limit(limit > 0 ? limit : -1);
 }
 

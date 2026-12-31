@@ -18,6 +18,7 @@ public:
     void cancel(bool deleteFiles) override;
     TaskProgress progress() const override;
     void setMaxConnections(int n) override;
+    void addMirror(const QString &url) override;   // probed by the running worker, kept for the next run
     QByteArray saveState() const override;
 
 private:

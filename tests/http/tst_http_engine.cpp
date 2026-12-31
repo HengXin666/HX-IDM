@@ -48,6 +48,8 @@ public:
         return grant;
     }
     std::chrono::milliseconds retryAfter(TaskId) const override { return std::chrono::milliseconds(20); }
+    std::pair<qint64, qint64> globalLimit() const override { return {rate_, 0}; }
+    qint64 taskLimit(TaskId) const override { return 0; }
 
 private:
     void refill()

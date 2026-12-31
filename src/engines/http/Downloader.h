@@ -23,6 +23,7 @@ struct Shared {
     TaskProgress progress;
     QByteArray state;                 // last serialized ResumeState
     QString tempPath;
+    QStringList newMirrors;           // added on the live job, taken by the worker loop
 
     void requestStop();
 };
@@ -66,7 +67,8 @@ private:
     enum class LoopExit : std::uint8_t { Done, Stopped, Failed, Restart };
 
     bool prepare(bool fresh);
-    void probeMirrors();
+    void probeMirrors(const QStringList &urls);
+    void takeNewMirrors();
     bool openFile(bool keep);
     LoopExit loop();
     void tick(Clock::time_point now);

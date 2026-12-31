@@ -56,6 +56,19 @@ void TokenBucketBandwidth::setTaskLimit(TaskId id, qint64 down)
         m_tasks[id.value].setRate(down, m_clock());
 }
 
+std::pair<qint64, qint64> TokenBucketBandwidth::globalLimit() const
+{
+    QMutexLocker lock(&m_mutex);
+    return {m_down.rate, m_up.rate};
+}
+
+qint64 TokenBucketBandwidth::taskLimit(TaskId id) const
+{
+    QMutexLocker lock(&m_mutex);
+    const auto it = m_tasks.constFind(id.value);
+    return it == m_tasks.cend() ? 0 : it->rate;
+}
+
 void TokenBucketBandwidth::setQueueLimit(const QString &queue, qint64 down)
 {
     QMutexLocker lock(&m_mutex);

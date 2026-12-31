@@ -272,9 +272,8 @@ void TaskManagerImpl::addMirror(TaskId id, const QString &url)
     if (!t || url.isEmpty() || t->snap().spec.mirrors.contains(url))
         return;
     t->snap().spec.mirrors.append(url);
-    // Job has no live mirror call: an idle job is rebuilt from the new spec on its next start.
-    if (t->job && !holdsSlot(t->snap().state) && t->snap().state != TaskState::Seeding)
-        dropJob(*t);
+    if (t->job)
+        t->job->addMirror(url);   // live source; the spec keeps it for a job built later
     persist(*t);
 }
 
