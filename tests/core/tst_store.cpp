@@ -1,5 +1,7 @@
 #include <core/core.h>
 
+#include <QCryptographicHash>
+#include <QDir>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -16,6 +18,8 @@ private slots:
     void resumeAndRemove();
     void queuesSettingsPlugins();
     void reopenKeepsData();
+    void newerSchemaIsNeverWritten();
+    void upgradeDowngradeUpgradeKeepsData();
 };
 
 namespace {
@@ -42,6 +46,56 @@ TaskRecord sampleRecord()
     r.stage = PipelineStage::Ready;
     r.retries = 2;
     return r;
+}
+
+// Every file of the database (main, -wal, -shm) hashed in name order.
+QByteArray dirDigest(const QString &dir)
+{
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    for (const QString &name : QDir(dir).entryList(QDir::Files, QDir::Name)) {
+        QFile f(QDir(dir).filePath(name));
+        if (!f.open(QIODevice::ReadOnly))
+            return {};
+        h.addData(name.toUtf8());
+        h.addData(f.readAll());
+    }
+    return h.result();
+}
+
+// What a later build would do to the file: add a column, write through it, bump the schema.
+void writeAsNewerBuild(const QString &path)
+{
+    const QString name = QStringLiteral("newer-build");
+    {
+        auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(path);
+        QVERIFY(db.open());
+        QSqlQuery q(db);
+        QVERIFY(q.exec(QStringLiteral("ALTER TABLE tasks ADD COLUMN priority INTEGER")));
+        QVERIFY(q.exec(QStringLiteral("UPDATE tasks SET priority = 7")));
+        QVERIFY(q.exec(QStringLiteral("UPDATE schema_version SET version = %1").arg(Store::kSchemaVersion + 1)));
+        QVERIFY(q.exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE)")));
+    }
+    QSqlDatabase::removeDatabase(name);
+}
+
+// The later build reading its own data back.
+QList<int> priorities(const QString &path)
+{
+    QList<int> out;
+    const QString name = QStringLiteral("newer-build-read");
+    {
+        auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(path);
+        if (db.open()) {
+            QSqlQuery q(db);
+            if (q.exec(QStringLiteral("SELECT priority FROM tasks ORDER BY id")))
+                while (q.next())
+                    out.append(q.value(0).toInt());
+        }
+    }
+    QSqlDatabase::removeDatabase(name);
+    return out;
 }
 } // namespace
 
@@ -143,6 +197,43 @@ void TstStore::reopenKeepsData()
     QVERIFY(again.open(dir.filePath("s.sqlite")));
     QCOMPARE(again.schemaVersion(), Store::kSchemaVersion);
     QCOMPARE(again.loadTasks().size(), 1);
+}
+
+void TstStore::newerSchemaIsNeverWritten()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("s.sqlite");
+    {
+        Store store;
+        QVERIFY(store.open(path));
+        QVERIFY(store.saveTask(sampleRecord()));
+    }
+    writeAsNewerBuild(path);
+    const QByteArray before = dirDigest(dir.path());
+    {
+        TaskManagerImpl older(TaskManagerOptions{.dataDir = dir.path()});
+        QVERIFY(!older.isStoreOpen());
+        QCOMPARE(older.store().saveTask(sampleRecord()), false);
+    }
+    QCOMPARE(dirDigest(dir.path()), before);
+}
+
+void TstStore::upgradeDowngradeUpgradeKeepsData()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("s.sqlite");
+    {
+        Store v1;
+        QVERIFY(v1.open(path));
+        QVERIFY(v1.saveTask(sampleRecord()));
+    }
+    writeAsNewerBuild(path);                 // upgrade
+    {
+        Store downgraded;                    // downgrade: refuses, writes nothing
+        QVERIFY(!downgraded.open(path));
+        QVERIFY(!downgraded.isOpen());
+    }
+    QCOMPARE(priorities(path), QList<int>{7});   // upgrade again: its column and rows are all there
 }
 
 QTEST_GUILESS_MAIN(TstStore)
