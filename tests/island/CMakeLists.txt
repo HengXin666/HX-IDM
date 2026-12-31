@@ -1,0 +1,12 @@
+# Island provider over a private session bus (dbus-run-session), with a fake org.hx.Island1 in the test.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    return()
+endif()
+if(NOT TARGET hxidm_island)
+    add_subdirectory(${CMAKE_SOURCE_DIR}/src/island ${CMAKE_BINARY_DIR}/src/island)
+endif()
+find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+qt_add_executable(tst_island tst_island.cpp FakeTasks.h)
+target_link_libraries(tst_island PRIVATE hxidm_island Qt6::DBus Qt6::Test)
+add_test(NAME island COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:tst_island>)
+set_tests_properties(island PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
