@@ -54,9 +54,23 @@ lt::session_params makeParams(const QString &statePath, const SessionOptions &o)
 
 } // namespace
 
-BtSession::BtSession(const QString &stateDir, SessionOptions options)
+SessionReaper::~SessionReaper()
+{
+    for (std::thread &t : m_threads)
+        t.join();
+}
+
+void SessionReaper::finish(lt::session_proxy proxy)
+{
+    std::lock_guard lock(m_mutex);
+    // The callable, and with it the proxy whose destructor waits for the shutdown, is destroyed on the new thread.
+    m_threads.emplace_back([p = std::move(proxy)] {});
+}
+
+BtSession::BtSession(const QString &stateDir, SessionOptions options, std::shared_ptr<SessionReaper> reaper)
     : m_stateDir(stateDir)
     , m_options(std::move(options))
+    , m_reaper(std::move(reaper))
     , m_session(makeParams(statePath(), m_options))
 {
     m_session.add_extension(&lt::create_ut_metadata_plugin);
@@ -81,6 +95,8 @@ BtSession::~BtSession()
     m_session.set_alert_notify([] {});
     m_status.stop();
     saveState();
+    if (m_reaper)
+        m_reaper->finish(m_session.abort());   // ~session then returns at once; the proxy waits elsewhere
 }
 
 void BtSession::setTransferring(BtJob *job, bool on)

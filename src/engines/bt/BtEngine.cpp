@@ -13,7 +13,7 @@ constexpr int kScoreUrl = 90;       // http(s) .torrent url: outranks the plain 
 class BtEngine final : public Engine {
 public:
     BtEngine(const QString &stateDir, const QVariantMap &settings)
-        : m_session(std::make_shared<BtSession>(stateDir, SessionOptions::parse(settings)))
+        : m_stateDir(stateDir), m_options(SessionOptions::parse(settings)), m_reaper(std::make_shared<SessionReaper>())
     {
     }
 
@@ -33,11 +33,21 @@ public:
 
     std::unique_ptr<Job> createJob(const JobContext &ctx) override
     {
-        return std::make_unique<BtJob>(m_session, ctx);
+        std::shared_ptr<BtSession> session = m_session.lock();
+        if (!session) {
+            session = std::make_shared<BtSession>(m_stateDir, m_options, m_reaper);
+            m_session = session;
+        }
+        return std::make_unique<BtJob>(session, ctx);
     }
 
 private:
-    std::shared_ptr<BtSession> m_session;   // jobs share it, so it outlives the engine while a job lives
+    // libtorrent runs only while a bt Job lives: the jobs own the session, the engine builds one on demand.
+    // Its network thread ticks a few times a second even with no torrent, so an idle app keeps none.
+    QString m_stateDir;
+    SessionOptions m_options;
+    std::shared_ptr<SessionReaper> m_reaper;
+    std::weak_ptr<BtSession> m_session;
 };
 
 } // namespace

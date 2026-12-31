@@ -12,6 +12,9 @@
 #include <libtorrent/torrent_handle.hpp>
 
 #include <atomic>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -19,10 +22,22 @@ namespace hxidm::bt {
 
 class BtJob;
 
+// Finishes libtorrent shutdowns (tracker "stopped" announces, thread join) off the caller's thread; the last owner
+// of the reaper joins them.
+class SessionReaper {
+public:
+    ~SessionReaper();
+    void finish(lt::session_proxy proxy);
+
+private:
+    std::mutex m_mutex;
+    std::vector<std::thread> m_threads;
+};
+
 class BtSession : public QObject {
     Q_OBJECT
 public:
-    BtSession(const QString &stateDir, SessionOptions options);
+    BtSession(const QString &stateDir, SessionOptions options, std::shared_ptr<SessionReaper> reaper = {});
     ~BtSession() override;
 
     const SessionOptions &options() const { return m_options; }
@@ -42,6 +57,7 @@ private:
 
     QString m_stateDir;
     SessionOptions m_options;
+    std::shared_ptr<SessionReaper> m_reaper;
     lt::session m_session;
     std::unordered_map<lt::torrent_handle, BtJob *> m_jobs;
     std::unordered_set<BtJob *> m_transferring;
