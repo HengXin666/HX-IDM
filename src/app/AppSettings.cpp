@@ -17,6 +17,8 @@ const QVariantMap &AppSettings::defaults()
         {QStringLiteral("general/closeToTray"), true},
         {QStringLiteral("general/notifyOnComplete"), true},
         {QStringLiteral("general/clipboardWatch"), false},
+        {QStringLiteral("island/enabled"), true},             // HX-Island: show transfers on the island
+        {QStringLiteral("island/notifyOnComplete"), true},
         {QStringLiteral("download/connections"), 8},
         {QStringLiteral("download/dir"), QDir::homePath() + QStringLiteral("/Downloads")},
         {QStringLiteral("download/limitDown"), 0},       // KiB/s, 0 = unlimited

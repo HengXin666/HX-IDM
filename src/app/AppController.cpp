@@ -10,11 +10,18 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTextStream>
+#include <algorithm>
 
 namespace hxidm::app {
 
 namespace {
 TaskId idOf(const QVariant &v) { return TaskId{v.toULongLong()}; }
+
+bool movesData(TaskState s)
+{
+    return s == TaskState::Resolving || s == TaskState::Downloading || s == TaskState::Verifying
+        || s == TaskState::Seeding;
+}
 
 bool looksLikeLink(const QString &text)
 {
@@ -56,6 +63,8 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
         if (prev != snap->state)
             log(id, tr("状态: %1 → %2").arg(stateKey(prev), stateKey(snap->state)));
         lastState_.insert(id.value, snap->state);
+        if (movesData(prev) != movesData(snap->state))
+            updateSampler();
         if (snap->state == TaskState::Selecting && pendingSelection_.contains(id.value))
             QMetaObject::invokeMethod(this, [this, id, wanted = pendingSelection_.take(id.value)] {
                 tm_->resolveSelection(id, wanted);
@@ -71,10 +80,35 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
     for (const char *k : {"download/limitDown", "download/limitUp", "general/clipboardWatch"})
         applySetting(QString::fromLatin1(k), settings_->value(QString::fromLatin1(k)));
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &AppController::onClipboard);
+    connect(tm_, &TaskManager::taskRemoved, this, [this](TaskId id) {
+        lastState_.remove(id.value);
+        updateSampler();
+    });
     sampler_.setInterval(1000);
     connect(&sampler_, &QTimer::timeout, this, &AppController::sampleSpeed);
-    sampler_.start();
     sampleSpeed();
+    updateSampler();
+}
+
+void AppController::updateSampler()
+{
+    const bool moving = std::any_of(lastState_.cbegin(), lastState_.cend(), movesData);
+    const bool on = samplingAllowed_ && speedShown_ && moving;
+    if (on == sampler_.isActive())
+        return;
+    if (on) {
+        sampler_.start();
+    } else {
+        sampler_.stop();
+        if (samplingAllowed_)
+            sampleSpeed();   // the graph and the tray settle on what is moving now (usually nothing)
+    }
+}
+
+void AppController::setSpeedShown(bool shown)
+{
+    speedShown_ = shown;
+    updateSampler();
 }
 
 QVariantList AppController::queues() const
@@ -342,10 +376,8 @@ void AppController::sampleSpeed()
 
 void AppController::setSampling(bool on)
 {
-    if (on)
-        sampler_.start();
-    else
-        sampler_.stop();
+    samplingAllowed_ = on;
+    updateSampler();
 }
 
 void AppController::log(TaskId id, const QString &line)

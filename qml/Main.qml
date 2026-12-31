@@ -12,14 +12,11 @@ AppWindow {
     height: 820
     minimumWidth: 960
     minimumHeight: 620
-    visible: !startHidden
     titleText: qsTr("HX-IDM")
-    closeHides: trayAvailable && app.setting("general/closeToTray")
 
     property bool shooting: false
     property bool trayAvailable: false
     property string startTheme: ""
-    property bool startHidden: false
 
     // view: tasks | rss | plugins | settings; filter applies to the tasks view
     property string view: "tasks"
@@ -53,7 +50,6 @@ AppWindow {
         target: app
         function onSettingChanged(key, value) {
             if (key === "appearance/theme") Theme.mode = value
-            if (key === "general/closeToTray") win.closeHides = win.trayAvailable && value
         }
         function onClipboardLink(text) {
             win.toast(qsTr("剪贴板里有链接"), "info", 6000, qsTr("下载"), () => win.newDownload(text))

@@ -77,6 +77,10 @@ public:
 
     void sampleSpeed();
     void setSampling(bool on);   // off for screenshot runs: the graph keeps the history it has
+    // Someone shows the speed (a visible window, the tray glyph). The 1 Hz sampler runs only while someone does
+    // and a task moves data; otherwise it is stopped and the last sample reads zero.
+    void setSpeedShown(bool shown);
+    bool isSampling() const { return sampler_.isActive(); }
 
 signals:
     void speedSampled();
@@ -93,6 +97,7 @@ private:
     void onEvent(const TaskEvent &e);
     void log(TaskId id, const QString &line);
     void onClipboard();
+    void updateSampler();
 
     TaskManager *tm_;
     AppSettings *settings_;
@@ -102,6 +107,8 @@ private:
     PluginListModel plugins_;
     RssBridge rss_;
     QTimer sampler_;
+    bool samplingAllowed_ = true;
+    bool speedShown_ = true;
     QVariantList downHistory_, upHistory_;
     double down_ = 0, up_ = 0;
     int active_ = 0;

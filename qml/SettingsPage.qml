@@ -26,7 +26,8 @@ Page {
 
         Card {
             title: qsTr("常规")
-            SettingRow { Layout.fillWidth: true; title: qsTr("关闭窗口时留在托盘"); text: qsTr("下载继续进行, 从托盘图标重新打开")
+            SettingRow { Layout.fillWidth: true; title: qsTr("关闭窗口时最小化到托盘")
+                         text: qsTr("开: 界面释放, 下载在后台继续, 从托盘或再次运行 hxidm 打开; 关: 关闭窗口即退出")
                          SettingSwitch { key: "general/closeToTray" } }
             SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("启动时最小化到托盘")
                          SettingSwitch { key: "general/startMinimized" } }
@@ -34,6 +35,10 @@ Page {
                          SettingSwitch { key: "general/notifyOnComplete" } }
             SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("监视剪贴板"); text: qsTr("复制链接后提示是否下载")
                          SettingSwitch { key: "general/clipboardWatch" } }
+            SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("显示到灵动岛"); text: qsTr("在 HX-Island 上显示正在传输的任务")
+                         SettingSwitch { key: "island/enabled" } }
+            SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("完成时在岛上提醒")
+                         SettingSwitch { key: "island/notifyOnComplete" } }
         }
 
         Card {

@@ -12,9 +12,10 @@ qt_add_library(hxidm_appmodels STATIC
     AppSettings.h AppSettings.cpp
     PluginListModel.h PluginListModel.cpp
     RssBridge.h RssBridge.cpp
+    SingleInstance.h SingleInstance.cpp
 )
 target_include_directories(hxidm_appmodels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract hxidm_rss Qt6::Core Qt6::Gui)
+target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract hxidm_rss Qt6::Core Qt6::Gui Qt6::Network)
 
 if(NOT TARGET hxidm_island)   # src/island is not in the root module list
     add_subdirectory(${CMAKE_SOURCE_DIR}/src/island ${CMAKE_BINARY_DIR}/src/island)
@@ -30,6 +31,7 @@ add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
 qt_add_executable(hxidm
     main.cpp
     TrayController.h TrayController.cpp
+    UiHost.h UiHost.cpp
     Screenshooter.h Screenshooter.cpp
 )
 
@@ -53,4 +55,13 @@ if(HXIDM_BUILD_TESTS)
     target_link_libraries(tst_appmodels PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_models COMMAND tst_appmodels)
     set_tests_properties(app_models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(tst_singleinstance tests/tst_singleinstance.cpp)
+    target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)
+    add_test(NAME app_single_instance COMMAND tst_singleinstance)
+    set_tests_properties(app_single_instance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+    # The whole UI built and torn down 4 times on the real core (scratch dirs): no window left, no RSS growth.
+    add_test(NAME app_ui_recreate COMMAND hxidm --recreate-check 4)
+    set_tests_properties(app_ui_recreate PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 90)
 endif()

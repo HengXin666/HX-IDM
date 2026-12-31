@@ -1,5 +1,9 @@
-// hxidm: the HX-IDM desktop app.
-//   hxidm [--demo] [--theme dark|light] [--minimized]
+// hxidm: the HX-IDM desktop app, one per user (SingleInstance).
+//   hxidm [--demo] [--theme dark|light] [--start-hidden] [--show] [url...]
+//                                         a second launch hands --show (the default with no url), --hide and the
+//                                         urls to the running one and exits; --start-hidden (alias --minimized)
+//                                         starts headless: no QML until the window is asked for
+//   hxidm --recreate-check N              build and tear the UI down N times, print RSS per cycle, fail on growth
 //   hxidm [--demo] --screenshot-dir DIR  every page and dialog in dark and light to DIR/*.png, then quit
 //                                         (QT_QPA_PLATFORM=offscreen works; motion is reduced for final states;
 //                                         without --demo the real core runs on a scratch data dir)
@@ -8,7 +12,9 @@
 #include "AppController.h"
 #include "DemoTaskManager.h"
 #include "Screenshooter.h"
+#include "SingleInstance.h"
 #include "TrayController.h"
+#include "UiHost.h"
 #include "wiring.h"
 
 #include <HxUi/HxUi.h>
@@ -16,12 +22,13 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
 #include <QTemporaryDir>
+#include <cstdio>
 
 using namespace hxidm::app;
 
@@ -37,6 +44,74 @@ int runNativeHost(int argc, char *argv[])
     return hxidm::api::runNativeMessagingHost(
         hxidm::api::ApiClient(base, settings.value(QStringLiteral("api/token")).toString()));
 }
+
+bool hasArg(const QStringList &args, QLatin1StringView name)
+{
+    return args.contains(QLatin1String("--") + name) || args.contains(QLatin1String("-") + name);
+}
+
+// What a launch asks of an already running instance; nullopt for runs that never hand off.
+std::optional<InstanceRequest> handoffRequest(const QStringList &args)
+{
+    for (const char *own : {"screenshot-dir", "recreate-check", "demo", "help", "h", "version", "v"})
+        if (hasArg(args, QLatin1StringView(own)))
+            return std::nullopt;
+    InstanceRequest req;
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        if (args[i] == QLatin1String("--theme"))
+            ++i;
+        else if (!args[i].startsWith(QLatin1Char('-')))
+            req.urls.append(args[i]);
+    }
+    req.hide = hasArg(args, QLatin1StringView("hide"));
+    req.show = hasArg(args, QLatin1StringView("show"))
+            || (!req.hide && req.urls.isEmpty() && !hasArg(args, QLatin1StringView("start-hidden"))
+                && !hasArg(args, QLatin1StringView("minimized")));
+    return req;
+}
+
+qint64 rssKb()
+{
+    QFile f(QStringLiteral("/proc/self/status"));
+    if (!f.open(QIODevice::ReadOnly))
+        return -1;
+    for (const QByteArray &line : f.readAll().split('\n'))
+        if (line.startsWith("VmRSS:"))
+            return line.mid(6).trimmed().split(' ').value(0).toLongLong();
+    return -1;
+}
+
+void spin(int ms)
+{
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < ms)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+// Builds and tears down the UI cycles times. The first cycle warms caches (fonts, pipelines, type registry); the
+// rest must come back to the same RSS within noise and leave no window behind.
+int recreateCheck(UiHost &ui, int cycles)
+{
+    constexpr qint64 kNoiseKb = 6 * 1024;
+    QList<qint64> after;
+    for (int i = 0; i < cycles; ++i) {
+        ui.showOrCreateWindow();
+        spin(1500);
+        const qint64 shown = rssKb();
+        ui.sendToBackground();
+        spin(500);
+        after.append(rssKb());
+        const auto windows = QGuiApplication::allWindows().size();
+        qInfo("recreate %d: shown %lld KiB, background %lld KiB, windows left %lld", i + 1, shown, after.last(),
+              qint64(windows));
+        if (ui.isShown() || windows != 0)
+            return 3;
+    }
+    const qint64 growth = after.size() > 1 ? after.last() - after[1] : 0;
+    qInfo("growth after warm-up: %lld KiB (limit %lld)", growth, kNoiseKb);
+    return growth > kNoiseKb ? 4 : 0;
+}
 } // namespace
 
 int main(int argc, char *argv[])
@@ -47,9 +122,18 @@ int main(int argc, char *argv[])
     if (hxidm::api::isNativeMessagingLaunch(args))
         return runNativeHost(argc, argv);
 
+    QCoreApplication::setApplicationName(QStringLiteral("HX-IDM"));
+    QCoreApplication::setOrganizationName(QStringLiteral("HX"));
+    const auto handoff = handoffRequest(args);
+    const QString instanceName = SingleInstance::serverName();
+    if (handoff && SingleInstance::send(instanceName, *handoff))
+        return 0;
+    if (handoff && handoff->hide && handoff->urls.isEmpty()) {
+        fputs("hxidm: no running instance to hide\n", stderr);
+        return 1;
+    }
+
     QApplication app(argc, argv);
-    QApplication::setApplicationName(QStringLiteral("HX-IDM"));
-    QApplication::setOrganizationName(QStringLiteral("HX"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
     QCommandLineParser cli;
@@ -61,23 +145,32 @@ int main(int argc, char *argv[])
                                       QStringLiteral("dir"));
     const QCommandLineOption themeOpt(QStringLiteral("theme"), QStringLiteral("dark, light or system"),
                                       QStringLiteral("theme"));
-    const QCommandLineOption minOpt(QStringLiteral("minimized"), QStringLiteral("start in the tray"));
-    cli.addOptions({demoOpt, shotsOpt, themeOpt, minOpt});
+    const QCommandLineOption hiddenOpt({QStringLiteral("start-hidden"), QStringLiteral("minimized")},
+                                       QStringLiteral("start in the background: no window until asked for"));
+    const QCommandLineOption showOpt(QStringLiteral("show"), QStringLiteral("show the running instance's window"));
+    const QCommandLineOption hideOpt(QStringLiteral("hide"), QStringLiteral("send the running instance to the background"));
+    const QCommandLineOption recreateOpt(QStringLiteral("recreate-check"),
+                                         QStringLiteral("build and tear the UI down n times, fail on memory growth"),
+                                         QStringLiteral("n"));
+    cli.addOptions({demoOpt, shotsOpt, themeOpt, hiddenOpt, showOpt, hideOpt, recreateOpt});
+    cli.addPositionalArgument(QStringLiteral("url"), QStringLiteral("links to add"), QStringLiteral("[url...]"));
     cli.process(app);
 
     const bool shooting = cli.isSet(shotsOpt);
+    const bool recreating = cli.isSet(recreateOpt);
+    const bool scratchRun = shooting || recreating;
     if (shooting)
         qputenv("HXUI_REDUCED_MOTION", "1");
     hxui::init(app);
 
     // A screenshot run never reads or writes the user's settings.
     QTemporaryDir scratch;
-    auto settings = shooting ? std::make_unique<AppSettings>(scratch.filePath(QStringLiteral("settings.ini")), nullptr)
+    auto settings = scratchRun ? std::make_unique<AppSettings>(scratch.filePath(QStringLiteral("settings.ini")), nullptr)
                              : std::make_unique<AppSettings>(nullptr);
 
     AppWiringOptions opts;
     opts.demo = cli.isSet(demoOpt);
-    opts.dataDir = shooting ? scratch.filePath(QStringLiteral("data"))
+    opts.dataDir = scratchRun ? scratch.filePath(QStringLiteral("data"))
                             : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     auto runtime = AppRuntime::create(opts, settings.get());
     AppController controller(&runtime->tasks(), settings.get(), opts.demo);
@@ -100,26 +193,45 @@ int main(int argc, char *argv[])
         }
     }
 
-    const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
-    QApplication::setQuitOnLastWindowClosed(!trayAvailable);
+    const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable() && !scratchRun;
+    const bool startHidden = !scratchRun
+                          && (cli.isSet(hiddenOpt) || (trayAvailable && settings->value(QStringLiteral("general/startMinimized")).toBool()));
+    QApplication::setQuitOnLastWindowClosed(false);   // UiHost decides: background or quit
 
-    QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
-                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    engine.setInitialProperties({{QStringLiteral("shooting"), shooting},
-                                 {QStringLiteral("trayAvailable"), trayAvailable},
-                                 {QStringLiteral("startTheme"), cli.value(themeOpt)},
-                                 {QStringLiteral("startHidden"), cli.isSet(minOpt) && trayAvailable}});
-    engine.loadFromModule("HxIdm", "Main");
-    if (engine.rootObjects().isEmpty())
-        return 1;
-    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+    UiHost ui(&controller, settings.get(),
+              {.shooting = shooting, .trayAvailable = trayAvailable, .backgroundWithoutTray = cli.isSet(hiddenOpt),
+               .startTheme = cli.value(themeOpt)});
+    QObject::connect(&ui, &UiHost::loadFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    // The speed sampler serves whoever shows it: the window, or the tray glyph while the window is gone.
+    controller.setSpeedShown(trayAvailable);
+    QObject::connect(&ui, &UiHost::shownChanged, &controller,
+                     [&controller, trayAvailable](bool shown) { controller.setSpeedShown(shown || trayAvailable); });
+    TrayController tray(&controller, settings.get(), &ui);
 
-    TrayController tray(&controller, window);
+    if (recreating)
+        return recreateCheck(ui, std::max(2, cli.value(recreateOpt).toInt()));
+
+    SingleInstance instance(instanceName);
+    if (handoff) {
+        if (!instance.listen() && SingleInstance::send(instanceName, *handoff))
+            return 0;   // lost a start-up race: the winner has it
+        QObject::connect(&instance, &SingleInstance::received, &ui, [&](const InstanceRequest &req) {
+            if (!req.urls.isEmpty())
+                controller.add(req.urls.join(QLatin1Char('\n')), {}, {}, {});
+            if (req.hide)
+                ui.sendToBackground();
+            else if (req.show)
+                ui.showOrCreateWindow();
+        });
+    }
+
+    if (!startHidden)
+        ui.showOrCreateWindow();
+    if (!cli.positionalArguments().isEmpty())
+        controller.add(cli.positionalArguments().join(QLatin1Char('\n')), {}, {}, {});
 
     if (shooting) {
-        auto *shooter = new Screenshooter(window, cli.value(shotsOpt), &app);
+        auto *shooter = new Screenshooter(ui.window(), cli.value(shotsOpt), &app);
         QObject::connect(shooter, &Screenshooter::finished, &app,
                          [](int failures) { QCoreApplication::exit(failures ? 2 : 0); });
         shooter->start();
