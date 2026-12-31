@@ -7,7 +7,7 @@ name: appimage
 
 on:
   pull_request:
-    paths: ["src/**", "qml/**", "include/**", "plugins/**", "cli/**", "packaging/**", "CMakeLists.txt",
+    paths: ["src/**", "qml/**", "include/**", "plugins/**", "cli/**", "packaging/**", "tests/**", "CMakeLists.txt",
             ".github/workflows/appimage.yml"]
   push:
     branches: [main]
@@ -31,6 +31,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Upgrade safety (docs/UPGRADE.md): the installer's rollback with fake AppImages, then the core tests for the store
+  # and shutdown (newer schema refused untouched, SIGTERM saves resume data)
+  upgrade-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install, health gate and rollback (tests/packaging/install-rollback.sh)
+        run: bash tests/packaging/install-rollback.sh
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libtorrent-rasterbar-dev libboost-dev \
+            libcurl4-openssl-dev libssl-dev libgl-dev libegl-dev libxkbcommon-dev
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qthttpserver qtwebsockets
+          cache: true
+
+      - name: Core tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHXIDM_BUILD_APP=OFF
+          cmake --build build --target tst_statemachine tst_store tst_schedule tst_bandwidth tst_parser tst_grouping \
+            tst_export tst_taskmanager tst_shutdown
+          ctest --test-dir build -R '^core\.' --output-on-failure
+
   appimage:
     runs-on: ubuntu-24.04
     steps:
@@ -95,7 +127,7 @@ jobs:
           HXIDM_APPIMAGE_TOOLS: ${{ runner.temp }}/appimage-tools
         run: FETCHCONTENT_SOURCE_DIR_HXUIQT="${GITHUB_WORKSPACE}/_hxui" packaging/build-appimage.sh
 
-      - name: Smoke test (version, desktop entry, every page built and torn down, resident start)
+      - name: Smoke test (version, desktop entry, every page built and torn down, resident start and SIGTERM, newer database)
         run: |
           app="${PWD}/dist/HX-IDM-${VERSION}-x86_64.AppImage"
           # drop install-qt-action's Qt paths so only what the AppImage bundles is used
@@ -127,6 +159,30 @@ jobs:
           if grep -E 'hxidm\.plugin: plugin .* failed' resident.log; then
             echo "::error::a bundled plugin failed to load"; exit 1
           fi
+          # SIGTERM, as systemctl stop sends it to the main process: pause, save, exit 0. Run unpacked so the signal
+          # reaches hxidm, not the extract-and-run wrapper (under FUSE hxidm is the main process itself)
+          (cd "${scratch}" && "${app}" --appimage-extract > /dev/null)
+          set +e
+          dbus-run-session -- timeout --preserve-status -s TERM 8 "${scratch}/squashfs-root/AppRun" --start-hidden \
+            > sigterm.log 2>&1
+          rc=$?
+          set -e
+          cat sigterm.log
+          [ "${rc}" -eq 0 ] || { echo "::error::SIGTERM ended hxidm with ${rc} (want 0)"; exit 1; }
+          grep -q 'termination signal: saving and quitting' sigterm.log || { echo "::error::SIGTERM not handled"; exit 1; }
+          # a task database newer than this build: exit 78 with the reason, file untouched
+          db="$(find "${XDG_DATA_HOME}" -name hxidm.sqlite | head -n1)"
+          [ -n "${db}" ] || { echo "::error::the resident run left no hxidm.sqlite"; exit 1; }
+          python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE schema_version SET version = 99"); c.commit(); c.execute("PRAGMA wal_checkpoint(TRUNCATE)")' "${db}"
+          before="$(cat "${db}"* | sha256sum)"
+          set +e
+          dbus-run-session -- timeout 20 "${app}" --start-hidden > newer.log 2>&1
+          rc=$?
+          set -e
+          cat newer.log
+          [ "${rc}" -eq 78 ] || { echo "::error::a newer database gave exit ${rc} (want 78)"; exit 1; }
+          grep -q 'newer than this build' newer.log || { echo "::error::no reason printed"; exit 1; }
+          [ "$(cat "${db}"* | sha256sum)" = "${before}" ] || { echo "::error::the newer database was written"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

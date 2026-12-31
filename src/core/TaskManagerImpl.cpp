@@ -25,8 +25,8 @@ TaskManagerImpl::TaskManagerImpl(TaskManagerOptions options, QObject *parent)
     if (!m_options.clock)
         m_options.clock = [] { return QDateTime::currentDateTime(); };
     QDir().mkpath(m_options.dataDir);
-    if (!m_store.open(QDir(m_options.dataDir).filePath(QStringLiteral("hxidm.sqlite"))))
-        qCWarning(lcCore) << "running without persistence";
+    // A store that fails to open stays closed and untouched; the app refuses to run on it (store().error()).
+    m_store.open(QDir(m_options.dataDir).filePath(QStringLiteral("hxidm.sqlite")));
     m_lastTick = now();
     restore();
 
