@@ -195,6 +195,25 @@ private slots:
         QVERIFY(host->setEnabled("t.decl", true));
     }
 
+    void templateProbesWithItsCookie()
+    {
+        server.route("/api/user", {200, "application/json", "{}", "SESSION=1"});
+        TestRegistry reg;
+        MemoryPluginSettingsStore st;
+        PluginHost h(reg, {QStringLiteral(HXIDM_SOURCE_PLUGINS)}, st);
+        h.loadAll();
+        const QString id = QStringLiteral("hx.netdisk-template");
+        QCOMPARE(h.upstreams().size(), 1);
+        const int before = hits("/api/user");
+        QCOMPARE(testdata::await(h.probeUpstream(id, "api")).health, UpstreamHealth::NeedsLogin);
+        QCOMPARE(hits("/api/user"), before);   // no cookie, no request
+        h.configure(id, QJsonObject{{"apiBase", server.url({})}, {"cookie", "SESSION=2"}});
+        QCOMPARE(testdata::await(h.probeUpstream(id, "api")).health, UpstreamHealth::NeedsLogin);
+        h.configure(id, QJsonObject{{"apiBase", server.url({})}, {"cookie", "SESSION=1"}});
+        QCOMPARE(testdata::await(h.probeUpstream(id, "api")).health, UpstreamHealth::Ok);
+        QCOMPARE(hits("/api/user"), before + 2);
+    }
+
     // Background: nothing armed while inactive; while active one single-shot to the next due check, third-party
     // parse servers skipped; inactive again = no timer and no more requests.
     void backgroundOnlyWhileActive()
