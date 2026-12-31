@@ -7,7 +7,7 @@
 | 脚本插件 | 一个目录: `manifest.json` + `main.js`, 跑在 QJSEngine 里 | 站点解析, 网盘直链, 镜像规则, 大部分扩展 |
 | C++ 插件 | Qt 插件动态库 (`.so` / `.dll` / `.dylib`), 实现 `hxidm::Plugin` | 新协议引擎, 要用原生库或高性能的场景 |
 
-搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.0` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
+搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.1` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
 
 插件可在运行时启用 / 禁用 / 重新加载 / 修改设置 (设置页由 `settings` schema 自动生成, 持久化在数据库里). 插件出错 (语法错误, 抛异常, 超时, 死循环) 只会让这次调用失败, 不会拖垮程序.
 

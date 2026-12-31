@@ -18,6 +18,7 @@ struct JsManifest {
     unsigned kinds = 0;                 // JsKind bits
     QList<QRegularExpression> matches;  // empty = every url
     int priority = 0;
+    QList<Upstream> upstreams;          // "upstreams", see upstreamjson.h
 
     bool has(JsKind k) const { return kinds & unsigned(k); }
     bool matchesUrl(const QString &url) const;

@@ -6,3 +6,8 @@ target_compile_definitions(tst_pluginhost PRIVATE
 add_dependencies(tst_pluginhost hxidm_hello_hook hxidm_js_plugins)
 add_test(NAME plugin.host COMMAND tst_pluginhost)
 set_tests_properties(plugin.host PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(tst_upstreams tst_upstreams.cpp testhttpserver.h testregistry.h testdata.h testupstreams.h)
+target_link_libraries(tst_upstreams PRIVATE hxidm_plugin Qt6::Test Qt6::Network)
+add_test(NAME plugin.upstreams COMMAND tst_upstreams)
+set_tests_properties(plugin.upstreams PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

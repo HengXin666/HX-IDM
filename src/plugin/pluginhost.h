@@ -29,7 +29,16 @@ struct PluginRecord {
     QString error;         // empty when loaded fine
 };
 
+// One upstream as the status page lists it.
+struct PluginUpstream {
+    QString pluginId;
+    QString pluginName;
+    bool pluginEnabled = false;
+    Upstream upstream;
+};
+
 class ResolverProxy;
+class UpstreamProber;
 class AcceleratorProxy;
 class HookProxy;
 class EngineProxy;
@@ -52,6 +61,15 @@ public:
     bool configure(const QString &id, const QJsonObject &settings);
     bool reload(const QString &id);
 
+    // Upstreams of every loaded plugin (disabled ones too, so the page can say why they are not checked).
+    QList<PluginUpstream> upstreams() const;
+    // The plugin's own probeUpstream() when it has one, else the declared HTTP probe with the plugin's cookie.
+    // Finishes on the host's thread. A disabled plugin answers Unknown without any request.
+    QFuture<UpstreamStatus> probeUpstream(const QString &pluginId, const QString &upstreamId);
+    // First enabled plugin that declares upstreams and has a resolver taking this url; empty when none.
+    QString upstreamPluginFor(const QUrl &url) const;
+    void setProbeTimeout(std::chrono::milliseconds timeout);
+
 signals:
     void pluginsChanged();
     void logMessage(const QString &pluginId, const QString &message);   // may be emitted from any thread
@@ -69,6 +87,8 @@ private:
     void attach(Entry &e);
     void detach(Entry &e);
     QJsonObject effectiveSettings(const Entry &e) const;
+    QList<Upstream> upstreamsOf(const Entry &e) const;
+    QString cookieFor(const Entry &e, const QString &domain) const;
 
     Registry &m_registry;
     QStringList m_searchDirs;
@@ -79,6 +99,7 @@ private:
     std::map<QString, std::unique_ptr<AcceleratorProxy>> m_accelerators;
     std::map<QString, std::unique_ptr<HookProxy>> m_hooks;
     std::map<QString, std::unique_ptr<EngineProxy>> m_engines;
+    UpstreamProber *m_prober;
 };
 
 } // namespace hxidm::plugin

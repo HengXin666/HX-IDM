@@ -64,6 +64,45 @@ public:
     virtual void onEvent(const TaskEvent &event) = 0;
 };
 
+// A server a plugin depends on to get a direct link (a netdisk's own API, a third-party parse site).
+// The host checks each one and the UI shows 可用 / 不可用 / 需登录 / 限流 / 未知. Contract: ARCHITECTURE §4.1.
+enum class UpstreamKind : std::uint8_t {
+    OfficialApi,        // the site's own API, works without an account
+    NeedsLogin,         // the site's own API with the user's login (cookie)
+    ThirdPartyParse,    // someone else's parse server: opt-in, never probed in the background
+};
+
+enum class UpstreamHealth : std::uint8_t { Unknown, Ok, Down, NeedsLogin, RateLimited };
+
+// Declarative probe the host runs itself when the plugin does not override probeUpstream().
+// Classification: network error / 5xx -> Down, 429 or rateLimitPattern -> RateLimited,
+// 401 / 403 or loginPattern -> NeedsLogin, okPattern set but missing -> Down, else 2xx/3xx -> Ok.
+struct UpstreamProbe {
+    QUrl url;                             // empty = no declarative probe
+    QString method = QStringLiteral("GET");
+    QHash<QString, QString> headers;
+    QString cookieDomain;                 // send the plugin's cookie for this domain (settings.cookies / cookie)
+    QString loginPattern;                 // regexes on the response body
+    QString rateLimitPattern;
+    QString okPattern;
+};
+
+struct Upstream {
+    QString id;                           // unique within the plugin
+    QString name;
+    QUrl url;
+    UpstreamKind kind = UpstreamKind::OfficialApi;
+    QString note;
+    UpstreamProbe probe;
+};
+
+struct UpstreamStatus {
+    UpstreamHealth health = UpstreamHealth::Unknown;
+    QString error;                        // why, when not Ok
+    QDateTime checkedAt;                  // invalid = never checked
+    int latencyMs = -1;
+};
+
 struct PluginInfo {
     QString id;                           // reverse-dns-ish, unique: "hx.baidu-netdisk"
     QString name;
@@ -81,9 +120,17 @@ public:
     virtual QList<Resolver *> resolvers() { return {}; }
     virtual QList<Accelerator *> accelerators() { return {}; }
     virtual QList<Hook *> hooks() { return {}; }
+    virtual QList<Upstream> upstreams() const { return {}; }
+    // Custom health check; nullopt lets the host run Upstream::probe.
+    virtual std::optional<QFuture<UpstreamStatus>> probeUpstream(const QString &upstreamId)
+    {
+        Q_UNUSED(upstreamId)
+        return std::nullopt;
+    }
 };
 
 } // namespace hxidm
 
-#define HxIdmPlugin_iid "org.hx.idm.Plugin/1.0"
+// 1.1: Plugin::upstreams / probeUpstream (vtable grew, so 1.0 libraries are skipped, not called).
+#define HxIdmPlugin_iid "org.hx.idm.Plugin/1.1"
 Q_DECLARE_INTERFACE(hxidm::Plugin, HxIdmPlugin_iid)

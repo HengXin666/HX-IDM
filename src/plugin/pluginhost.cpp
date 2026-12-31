@@ -2,8 +2,10 @@
 
 #include "plugin/jsplugin.h"
 #include "plugin/proxies.h"
+#include "plugin/upstreamprober.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QJsonArray>
 #include <QLibrary>
@@ -55,6 +57,7 @@ void detachAll(std::map<QString, std::unique_ptr<Proxy>> &proxies, const QString
 
 PluginHost::PluginHost(Registry &registry, QStringList searchDirs, PluginSettingsStore &store, QObject *parent)
     : QObject(parent), m_registry(registry), m_searchDirs(std::move(searchDirs)), m_store(store)
+    , m_prober(new UpstreamProber(this))
 {
 }
 
@@ -296,6 +299,80 @@ bool PluginHost::reload(const QString &id)
         instantiate(*e);
     emit pluginsChanged();
     return e->record.error.isEmpty();
+}
+
+QList<Upstream> PluginHost::upstreamsOf(const Entry &e) const
+{
+    if (e.record.kind == PluginKind::Js)
+        return e.manifest ? e.manifest->upstreams : QList<Upstream>{};
+    return e.instance ? e.instance->upstreams() : QList<Upstream>{};
+}
+
+QList<PluginUpstream> PluginHost::upstreams() const
+{
+    QList<PluginUpstream> out;
+    for (const auto &e : m_entries) {
+        if (find(e->record.info.id) != e.get())
+            continue;
+        for (const Upstream &u : upstreamsOf(*e))
+            out << PluginUpstream{e->record.info.id, e->record.info.name, e->record.enabled, u};
+    }
+    return out;
+}
+
+QString PluginHost::cookieFor(const Entry &e, const QString &domain) const
+{
+    const QJsonObject s = effectiveSettings(e);
+    const QString perDomain = s.value(QLatin1String("cookies")).toObject().value(domain).toString();
+    return perDomain.isEmpty() ? s.value(QLatin1String("cookie")).toString() : perDomain;
+}
+
+void PluginHost::setProbeTimeout(std::chrono::milliseconds timeout)
+{
+    m_prober->setTimeout(timeout);
+}
+
+QFuture<UpstreamStatus> PluginHost::probeUpstream(const QString &pluginId, const QString &upstreamId)
+{
+    const auto answer = [](QString error) {
+        UpstreamStatus s;
+        s.error = std::move(error);
+        return QtFuture::makeReadyValueFuture(s);
+    };
+    Entry *e = find(pluginId);
+    if (!e)
+        return answer(QStringLiteral("no plugin %1").arg(pluginId));
+    const QList<Upstream> list = upstreamsOf(*e);
+    const auto it = std::find_if(list.begin(), list.end(), [&](const Upstream &u) { return u.id == upstreamId; });
+    if (it == list.end())
+        return answer(QStringLiteral("no upstream %1").arg(upstreamId));
+    if (!e->record.enabled || !e->instance)
+        return answer(QStringLiteral("插件已停用"));
+
+    if (auto custom = e->instance->probeUpstream(upstreamId)) {
+        auto clock = std::make_shared<QElapsedTimer>();
+        clock->start();
+        return custom->then(this, [clock](UpstreamStatus s) {
+            if (s.latencyMs < 0)
+                s.latencyMs = int(clock->elapsed());
+            return s;
+        });
+    }
+    if (it->probe.url.isEmpty())
+        return answer(QStringLiteral("没有健康检查"));
+    return m_prober->run(it->probe, cookieFor(*e, it->probe.cookieDomain));
+}
+
+QString PluginHost::upstreamPluginFor(const QUrl &url) const
+{
+    for (const auto &e : m_entries) {
+        if (!e->record.enabled || !e->instance || upstreamsOf(*e).isEmpty())
+            continue;
+        const QList<Resolver *> resolvers = e->instance->resolvers();
+        if (std::any_of(resolvers.begin(), resolvers.end(), [&](Resolver *r) { return r->matches(url); }))
+            return e->record.info.id;
+    }
+    return {};
 }
 
 } // namespace hxidm::plugin
