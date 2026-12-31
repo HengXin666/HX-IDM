@@ -76,7 +76,9 @@ event bus → hooks, SourceParser (url / magnet / .torrent / ed2k / batch text w
 REST `/api/v1/*` + `/api/v1/openapi.json`, aria2-compatible JSON-RPC `/jsonrpc` (HTTP + WebSocket), MCP `/mcp`
 (stateless streamable HTTP, the same 15 tool names as FluxDown), bearer token; default `127.0.0.1:17800`, off until enabled.
 `hxidm` CLI (ping/add/list/pause/resume/remove, `--json`, `--local`). Browser: MV3 extension + native messaging host
-(`hxidm --native-messaging`), download interception, media sniffing, Alt+Click bypass, context-menu send.
+(`hxidm --native-messaging`, which hands downloads to the running app over its SingleInstance socket and starts it
+hidden when none runs; REST only as a fallback), download interception (Firefox: pause, hand over, erase), media
+sniffing, magnet: clicks, Alt+Click bypass, context-menu send / download all links. Firefox install: browser/README.md.
 
 ## 7. UI (qml/, owner W5; new components in HX-UI-Qt, owner W6)
 
