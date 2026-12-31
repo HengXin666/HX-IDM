@@ -1,0 +1,84 @@
+// Plugin host: finds C++ (QPluginLoader on hxidm::Plugin) and script (manifest.json + main.js) plugins,
+// registers what they provide into the Registry through per-plugin proxies, and turns them on and off at
+// runtime. Create it after the Registry and destroy it before the Registry is used for the last time:
+// the Registry keeps pointers to the host's proxies.
+//
+//   hxidm::plugin::PluginHost host(registry, PluginHost::defaultSearchDirs(), store);
+//   host.loadAll();
+//   host.setEnabled("hx.mirror-list", false);
+#pragma once
+
+#include "plugin/pluginsettings.h"
+
+#include <hxidm/services.h>
+
+#include <QObject>
+#include <chrono>
+#include <map>
+#include <memory>
+
+namespace hxidm::plugin {
+
+enum class PluginKind : std::uint8_t { Cpp, Js };
+
+struct PluginRecord {
+    PluginInfo info;
+    PluginKind kind = PluginKind::Js;
+    bool enabled = false;
+    QString path;          // plugin folder (js) or library file (cpp)
+    QString error;         // empty when loaded fine
+};
+
+class ResolverProxy;
+class AcceleratorProxy;
+class HookProxy;
+class EngineProxy;
+
+class PluginHost : public QObject {
+    Q_OBJECT
+public:
+    PluginHost(Registry &registry, QStringList searchDirs, PluginSettingsStore &store, QObject *parent = nullptr);
+    ~PluginHost() override;
+
+    // <AppDataLocation>/plugins and <applicationDirPath>/plugins.
+    static QStringList defaultSearchDirs();
+
+    // Per script call deadline (resolve / accelerate / onEvent / loading main.js). Default 15 s.
+    void setScriptTimeout(std::chrono::milliseconds timeout) { m_timeout = timeout; }
+
+    void loadAll();                                   // scans search dirs; already loaded paths are skipped
+    QList<PluginRecord> plugins() const;
+    bool setEnabled(const QString &id, bool enabled);
+    bool configure(const QString &id, const QJsonObject &settings);
+    bool reload(const QString &id);
+
+signals:
+    void pluginsChanged();
+    void logMessage(const QString &pluginId, const QString &message);   // may be emitted from any thread
+
+private:
+    struct Entry;
+    void scanDir(const QString &dir);
+    void addJs(const QString &dir);
+    void addCpp(const QString &file);
+    void addEntry(std::unique_ptr<Entry> entry);
+    Entry *find(const QString &id) const;
+    bool activate(Entry &e);          // instantiate if needed, attach proxies, open gate
+    void deactivate(Entry &e);        // close gate, detach proxies, drop script runtime
+    void instantiate(Entry &e);
+    void attach(Entry &e);
+    void detach(Entry &e);
+    QJsonObject effectiveSettings(const Entry &e) const;
+
+    Registry &m_registry;
+    QStringList m_searchDirs;
+    PluginSettingsStore &m_store;
+    std::chrono::milliseconds m_timeout{15000};
+    std::vector<std::unique_ptr<Entry>> m_entries;
+    std::map<QString, std::unique_ptr<ResolverProxy>> m_resolvers;
+    std::map<QString, std::unique_ptr<AcceleratorProxy>> m_accelerators;
+    std::map<QString, std::unique_ptr<HookProxy>> m_hooks;
+    std::map<QString, std::unique_ptr<EngineProxy>> m_engines;
+};
+
+} // namespace hxidm::plugin

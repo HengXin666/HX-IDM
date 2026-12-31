@@ -1,0 +1,22 @@
+{
+  "id": "hx.mirror-list",
+  "name": "镜像列表加速",
+  "version": "1.0.0",
+  "description": "按规则把下载地址改写成镜像地址, 作为额外下载源 (多源分片并行)",
+  "kind": "accelerator",
+  "matches": ["^(https?|ftp)://"],
+  "priority": 10,
+  "settings": {
+    "type": "object",
+    "properties": {
+      "rules": {
+        "type": "array",
+        "title": "改写规则",
+        "description": "每条 {from: 正则, to: 模板}, 模板里用 $1 $2 引用分组",
+        "items": { "type": "object", "properties": { "from": { "type": "string" }, "to": { "type": "string" } } },
+        "default": []
+      },
+      "replaceSource": { "type": "boolean", "title": "用第一个镜像替换原地址", "default": false }
+    }
+  }
+}

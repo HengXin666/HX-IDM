@@ -1,0 +1,151 @@
+# HX-IDM 插件
+
+站点嗅探, 网盘解析, 镜像加速, 任务事件处理都不写死在程序里, 全部是插件. 插件有两种:
+
+| 类型 | 形式 | 适合 |
+|---|---|---|
+| 脚本插件 | 一个目录: `manifest.json` + `main.js`, 跑在 QJSEngine 里 | 站点解析, 网盘直链, 镜像规则, 大部分扩展 |
+| C++ 插件 | Qt 插件动态库 (`.so` / `.dll` / `.dylib`), 实现 `hxidm::Plugin` | 新协议引擎, 要用原生库或高性能的场景 |
+
+搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.0` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
+
+插件可在运行时启用 / 禁用 / 重新加载 / 修改设置 (设置页由 `settings` schema 自动生成, 持久化在数据库里). 插件出错 (语法错误, 抛异常, 超时, 死循环) 只会让这次调用失败, 不会拖垮程序.
+
+## 本目录的示例
+
+| 目录 | 类型 | 说明 |
+|---|---|---|
+| `generic-media-sniffer` | JS resolver | 抓网页, 找 `<video>` / `<source>` / `og:video` / 页面里的 `.m3u8` `.mp4` `.mpd` 等链接 |
+| `mirror-list` | JS accelerator | 按 `{from 正则, to 模板}` 规则生成镜像地址, 追加到下载源 |
+| `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
+| `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
+
+## 脚本插件
+
+### manifest.json
+
+```json
+{
+  "id": "hx.example-site",
+  "name": "示例站点解析",
+  "version": "1.0.0",
+  "description": "一句话说明",
+  "kind": ["resolver"],
+  "matches": ["^https?://(www\\.)?example\\.com/video/"],
+  "priority": 0,
+  "main": "main.js",
+  "settings": {
+    "type": "object",
+    "properties": {
+      "cookie":  { "type": "string", "title": "登录 Cookie", "secret": true, "default": "" },
+      "quality": { "type": "string", "title": "清晰度", "enum": ["1080p", "720p"], "default": "1080p" }
+    }
+  }
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 全局唯一, 建议 `作者.名字` |
+| `name` `version` `description` | 否 | 显示在插件页 |
+| `kind` | 是 | 字符串或数组: `resolver` / `accelerator` / `hook`. 声明了就必须导出对应函数 |
+| `matches` | 否 | url 正则数组 (QRegularExpression / PCRE 语法). resolver 用它判断是否接管一个 url, accelerator 用它判断是否处理 `spec.source`. 空 = 全部匹配. 只看 url, 不发请求, 要写得精确 |
+| `priority` | 否 | accelerator 的执行顺序, 大的先执行 |
+| `main` | 否 | 入口脚本, 默认 `main.js`, 必须在插件目录内 |
+| `settings` | 否 | JSON-schema 风格, `properties.*.default` 会作为默认值合并进 `hx.settings`; `secret: true` 的字段设置页按密码显示 |
+
+### main.js
+
+脚本按 CommonJS 方式包起来执行, 有 `module` / `exports` / `hx` / `console` 四个变量. 导出方式任选:
+
+```js
+function resolve(url, headers) { ... }          // 顶层同名函数自动导出
+module.exports = { resolve, accelerate };        // 或显式导出
+```
+
+**注意: QJSEngine 不支持 `async` / `await`.** 需要等待时把导出函数写成生成器 `function*`, 用 `yield 某个Promise` 等待结果,
+宿主会把它当协程驱动; 子流程也写成 `function*`, 用 `yield*` 调用. 直接返回 Promise (`.then` 链) 也可以.
+
+```js
+function* resolve(url, headers) {
+  const res = yield hx.fetch(url, { headers: headers });
+  if (!res.ok) return { items: [], error: 'HTTP ' + res.status };
+  const m = /"playUrl":"([^"]+)"/.exec(res.text);
+  return { items: m ? [{ title: '视频', url: m[1], headers: { Referer: url } }] : [] };
+}
+```
+
+可导出的函数:
+
+| 函数 | kind | 参数 | 返回 |
+|---|---|---|---|
+| `resolve(url, headers)` | resolver | 页面 / 分享链接, 浏览器带来的请求头 (`{Cookie, Referer, ...}`) | `{items: [...], error?, needsLogin?}` 或直接 `[...]` |
+| `accelerate(spec)` | accelerator | 任务描述 `{source, saveDir, fileName, queue, engine, headers, mirrors, options}` | 修改后的 spec (只改需要改的字段; 出错时原 spec 不变) |
+| `onEvent(event)` | hook | `{kind: added/started/paused/completed/failed/removed, task: {id, name, state, engine, spec, total, done, error}}` | 忽略 |
+
+`items` 每一项:
+
+| 字段 | 说明 |
+|---|---|
+| `url` | 必填. 直链, magnet, 或另一个可再解析的 url; 没有 url 的项被丢弃 |
+| `title` | 显示名 |
+| `size` | 字节数, 未知不填 |
+| `headers` | 下载这个直链需要的请求头 (Cookie / Referer / User-Agent) |
+| `mirrors` | 同一份内容的其他地址, 下载引擎会多源并行 |
+| `mime` | 如 `video/mp4`, `application/vnd.apple.mpegurl` (HLS 引擎据此接手) |
+| `extra` | 任意附加信息: 清晰度, 时长, 过期时间 ... |
+
+`needsLogin: true` 表示需要用户在设置里填凭据, 界面会引导到该插件的设置页.
+
+### hx API
+
+| API | 说明 |
+|---|---|
+| `hx.fetch(url, {method, headers, body})` | 返回 Promise `{status, ok, url (重定向后的), headers (小写键), text, json()}`. 只允许 http / https; 网络错误时 reject; 单次超时同调用超时; 响应最多读 16 MiB |
+| `hx.settings` | 只读对象: schema 默认值 + 用户设置. 用户改设置后立即生效 |
+| `hx.cookies(domain)` | 取 cookie: 先查 `settings.cookies[domain]`, 再用本次 `resolve` 传入的 `Cookie` 头, 最后 `settings.cookie`. (占位实现, 以后接浏览器扩展的 cookie) |
+| `hx.log(...args)` / `console.log` | 写到程序日志 (`hxidm.plugin`) 和插件页 |
+| `hx.sleep(ms)` | 返回 Promise, ms 后 resolve |
+| `hx.resolveUrl(base, rel)` | 相对地址转绝对地址 |
+| `hx.async(function* () {...})` | 把生成器包成返回 Promise 的普通函数, 方便写内部工具函数 |
+
+### 运行模型与限制
+
+- 每个脚本插件一个 QJSEngine, 跑在自己的线程里; 调用全部异步, 不阻塞界面.
+- 每次调用 (以及加载 `main.js`) 有超时, 默认 15 秒. 超时 / 抛异常 / 死循环都变成 `ResolveResult.error`; 死循环会被中断, 插件之后仍可继续用. 超时会同时打断该插件此刻正在执行脚本的其他调用.
+- 没有 `require`, 没有文件系统, 没有 `XMLHttpRequest`; 网络只能走 `hx.fetch`.
+- 同一插件的多次调用共享全局变量, 可以做缓存, 但不要依赖调用顺序.
+
+## C++ 插件
+
+实现 `include/hxidm/plugin.h` 里的 `hxidm::Plugin`, 按需返回 `engines()` / `resolvers()` / `accelerators()` / `hooks()` (对象归插件所有, 生命周期跟插件一致):
+
+```cpp
+class MyPlugin : public QObject, public hxidm::Plugin, public hxidm::Hook {
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID HxIdmPlugin_iid FILE "myplugin.json")
+    Q_INTERFACES(hxidm::Plugin)
+public:
+    hxidm::PluginInfo info() const override { return {"me.my-plugin", "My plugin", "1.0.0", "...", {}}; }
+    void configure(const QJsonObject &settings) override { /* 加载时和设置变化时, 在宿主线程调用 */ }
+    QList<hxidm::Hook *> hooks() override { return {this}; }
+    QString id() const override { return "my-hook"; }
+    void onEvent(const hxidm::TaskEvent &e) override { /* ... */ }
+};
+```
+
+CMake:
+
+```cmake
+qt_add_plugin(my_plugin CLASS_NAME MyPlugin myplugin.h myplugin.cpp)
+target_include_directories(my_plugin PRIVATE <hx-idm>/include)   # 只用头文件, 不要链接宿主的静态库
+target_link_libraries(my_plugin PRIVATE Qt6::Core)
+```
+
+把生成的库放进任一搜索目录即可. 参考 `hello-hook/`.
+
+注意:
+- 必须用与程序相同的 Qt 版本和编译器构建.
+- `matches()` / `applies()` / `score()` 会被频繁调用, 要便宜且线程安全.
+- `resolve()` / `accelerate()` 返回 `QFuture`, 不要在里面阻塞.
+- 禁用 C++ 插件后它的对象立即失效 (不再被调用), 但库保持加载直到重新加载或退出.
