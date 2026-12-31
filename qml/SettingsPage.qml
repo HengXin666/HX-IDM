@@ -55,7 +55,16 @@ Page {
                 }
             }
             SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("默认保存目录")
-                         SettingField { key: "download/dir"; implicitWidth: 320 } }
+                         RowLayout {
+                             spacing: Theme.space2
+                             SettingField { id: dirSetting; key: "download/dir"; implicitWidth: 320 }
+                             Button { size: "sm"; text: qsTr("浏览…"); iconName: "folder-open"
+                                      onClicked: picker.chooseFolder(qsTr("默认保存目录"), dirSetting.text, p => {
+                                          if (!p) return
+                                          dirSetting.text = p
+                                          app.setSetting("download/dir", p)
+                                      }) }
+                         } }
             SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("下载限速 (KB/s)"); text: qsTr("0 为不限速")
                          SettingField { key: "download/limitDown"; numeric: true } }
             SettingRow { Layout.fillWidth: true; divider: true; title: qsTr("上传限速 (KB/s)"); text: qsTr("BT 做种也受此限制")

@@ -2,7 +2,6 @@
 // connections, see what each line resolves to (name, size, torrent files), then add them all.
 import QtQuick
 import QtQuick.Controls.Basic as B
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import HxUi
 import "Fmt.js" as Fmt
@@ -77,7 +76,8 @@ Dialog {
             iconName: "folder"
             placeholderText: qsTr("保存到")
         }
-        Button { text: qsTr("浏览…"); iconName: "folder-open"; onClicked: folderDialog.open() }
+        Button { text: qsTr("浏览…"); iconName: "folder-open"
+                 onClicked: picker.chooseFolder(qsTr("选择保存目录"), dirField.text, p => { if (p) dirField.text = p }) }
     }
 
     RowLayout {
@@ -168,13 +168,16 @@ Dialog {
         }
     }
 
-    FolderDialog {
-        id: folderDialog
-        currentFolder: "file://" + dirField.text
-        onAccepted: dirField.text = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))
+    function addTorrentFiles(paths) {
+        if (!paths) return
+        const head = editor.text.trim()
+        editor.text = (head ? head + "\n" : "") + paths
     }
 
     buttons: [
+        Button { text: qsTr("打开种子…"); iconName: "magnet"
+                 onClicked: picker.openFiles(qsTr("打开种子文件"), "", [{ name: qsTr("种子文件"), patterns: ["*.torrent"] }],
+                                             true, dlg.addTorrentFiles) },
         Button { text: qsTr("取消"); onClicked: dlg.close() },
         Button {
             kind: "primary"

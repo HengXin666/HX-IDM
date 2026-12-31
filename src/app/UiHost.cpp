@@ -2,6 +2,7 @@
 
 #include "AppController.h"
 #include "AppSettings.h"
+#include "FilePicker.h"
 
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -31,6 +32,7 @@ bool UiHost::create()
 {
     engine_ = std::make_unique<QQmlApplicationEngine>();
     engine_->rootContext()->setContextProperty(QStringLiteral("app"), app_);
+    engine_->rootContext()->setContextProperty(QStringLiteral("picker"), new FilePicker(engine_.get()));
     engine_->setInitialProperties({{QStringLiteral("shooting"), options_.shooting},
                                    {QStringLiteral("trayAvailable"), options_.trayAvailable},
                                    {QStringLiteral("startTheme"), options_.startTheme}});

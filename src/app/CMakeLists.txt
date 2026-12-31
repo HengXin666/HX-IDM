@@ -28,6 +28,12 @@ target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http 
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
 add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
 
+# FilePicker: every file / folder pick goes through the xdg portal (HX-Erabu), then hx-pick, then Qt's dialog.
+find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Qml)
+qt_add_library(hxidm_filepicker STATIC PickRequest.h PortalFileChooser.h PortalFileChooser.cpp FilePicker.h FilePicker.cpp)
+target_include_directories(hxidm_filepicker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(hxidm_filepicker PUBLIC Qt6::Core Qt6::DBus Qt6::Qml Qt6::Widgets)
+
 qt_add_executable(hxidm
     main.cpp
     TrayController.h TrayController.cpp
@@ -47,7 +53,7 @@ qt_add_qml_module(hxidm
     VERSION 1.0
     QML_FILES ${_qml_files}
 )
-target_link_libraries(hxidm PRIVATE hxidm_wiring Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(hxidm PRIVATE hxidm_wiring hxidm_filepicker Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
 hxui_link(hxidm)
 
 if(HXIDM_BUILD_TESTS)
@@ -60,6 +66,13 @@ if(HXIDM_BUILD_TESTS)
     target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_single_instance COMMAND tst_singleinstance)
     set_tests_properties(app_single_instance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+    # FilePicker against a fake org.freedesktop.portal.Desktop on a private session bus.
+    find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    qt_add_executable(tst_filepicker tests/tst_filepicker.cpp)
+    target_link_libraries(tst_filepicker PRIVATE hxidm_filepicker Qt6::Test)
+    add_test(NAME app_file_picker COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:tst_filepicker>)
+    set_tests_properties(app_file_picker PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
     # The whole UI built and torn down 4 times on the real core (scratch dirs): no window left, no RSS growth.
     add_test(NAME app_ui_recreate COMMAND hxidm --recreate-check 4)
