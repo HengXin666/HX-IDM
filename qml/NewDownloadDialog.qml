@@ -1,0 +1,187 @@
+// NewDownloadDialog: paste one or many links (one per line, `out=name` optional), pick the folder, queue and
+// connections, see what each line resolves to (name, size, torrent files), then add them all.
+import QtQuick
+import QtQuick.Controls.Basic as B
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import HxUi
+import "Fmt.js" as Fmt
+
+Dialog {
+    id: dlg
+    parent: B.Overlay.overlay
+    title: qsTr("新建下载")
+    text: qsTr("每行一个链接: http(s) / ftp / magnet / ed2k / .torrent, 可在后面加 out=文件名")
+    iconName: "download"
+    dialogWidth: 680
+
+    property var items: []
+    property bool resolving: false
+    readonly property var connectionChoices: [1, 4, 8, 16, 32]
+    readonly property int lineCount: editor.text.split("\n").filter(l => l.trim() !== "" && l.trim()[0] !== "#").length
+    readonly property var torrent: items.find(i => (i.files || []).length > 0)
+    property var torrentFiles: []
+    signal added(int count)
+
+    function openWith(text) {
+        editor.text = text
+        dirField.text = app.setting("download/dir")
+        const c = connectionChoices.indexOf(Number(app.setting("download/connections")))
+        connections.currentIndex = c >= 0 ? c : 2
+        queue.currentIndex = 0
+        items = []
+        torrentFiles = []
+        open()
+        editor.textArea.forceActiveFocus()
+        if (text !== "") previewNow()
+    }
+    function previewNow() {
+        resolving = true
+        app.preview(editor.text)
+    }
+    function submit() {
+        const options = { maxConnections: connectionChoices[connections.currentIndex] }
+        if (torrentFiles.length && torrentFiles.some(f => !f.wanted))
+            options.wantedIndices = torrentFiles.filter(f => f.wanted).map(f => f.index)
+        const q = app.queues[queue.currentIndex]
+        const ids = app.add(editor.text, dirField.text, q ? q.name : "", options)
+        close()
+        dlg.added(ids.length)
+    }
+
+    Connections {
+        target: app
+        function onPreviewReady(result) {
+            dlg.resolving = false
+            dlg.items = result
+            const t = result.find(i => (i.files || []).length > 0)
+            dlg.torrentFiles = t ? t.files.map(f => Object.assign({}, f)) : []
+        }
+    }
+    Timer { id: debounce; interval: 450; onTriggered: dlg.previewNow() }
+
+    CodeEditor {
+        id: editor
+        Layout.fillWidth: true
+        Layout.preferredHeight: 116
+        placeholderText: "https://example.com/file.zip\nmagnet:?xt=urn:btih:…"
+        onTextChanged: debounce.restart()
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.space2
+        TextField {
+            id: dirField
+            Layout.fillWidth: true
+            iconName: "folder"
+            placeholderText: qsTr("保存到")
+        }
+        Button { text: qsTr("浏览…"); iconName: "folder-open"; onClicked: folderDialog.open() }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.space3
+        Text { text: qsTr("队列"); color: Theme.mutedForeground; font.pixelSize: Theme.fontSmall }
+        SegmentedControl {
+            id: queue
+            size: "sm"
+            model: app.queues.map(q => Fmt.queueTitle(q.name))
+        }
+        Item { Layout.fillWidth: true }
+        Text { text: qsTr("连接数"); color: Theme.mutedForeground; font.pixelSize: Theme.fontSmall }
+        SegmentedControl {
+            id: connections
+            size: "sm"
+            model: dlg.connectionChoices.map(String)
+            currentIndex: 2
+        }
+    }
+
+    Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(previewCol.implicitHeight + Theme.space3 * 2, 330)
+        visible: dlg.lineCount > 0
+        radius: Theme.radiusMd
+        color: Theme.muted
+        border.color: Theme.border
+        clip: true
+
+        ColumnLayout {
+            id: previewCol
+            anchors.fill: parent
+            anchors.margins: Theme.space3
+            spacing: Theme.space2
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: dlg.resolving ? qsTr("正在解析 %1 个链接…").arg(dlg.lineCount)
+                                        : qsTr("预览 · %1 项").arg(dlg.items.length)
+                    color: Theme.mutedForeground
+                    font.pixelSize: Theme.fontCaption
+                    font.weight: Font.DemiBold
+                }
+                Spinner { visible: dlg.resolving; size: 14 }
+            }
+            Repeater {
+                model: dlg.torrent ? [] : dlg.items.slice(0, 5)
+                RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: Theme.space2
+                    Icon { name: modelData.source.indexOf("magnet:") === 0 ? "magnet" : Fmt.fileIcon(modelData.name); size: 14; color: Theme.mutedForeground }
+                    Text {
+                        Layout.fillWidth: true
+                        text: modelData.name
+                        color: modelData.error ? Theme.destructive : Theme.foreground
+                        font.pixelSize: Theme.fontSmall
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        text: modelData.error || Fmt.bytes(modelData.size, HxUtil.formatBytes)
+                        color: Theme.mutedForeground
+                        font.pixelSize: Theme.fontSmall
+                        font.features: { "tnum": 1 }
+                    }
+                }
+            }
+            Text {
+                visible: !dlg.torrent && dlg.items.length > 5
+                text: qsTr("另有 %1 项").arg(dlg.items.length - 5)
+                color: Theme.textFaint
+                font.pixelSize: Theme.fontCaption
+            }
+            FileSelectList {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: !!dlg.torrent
+                files: dlg.torrentFiles
+                onToggled: (index, wanted) => {
+                    const copy = dlg.torrentFiles.slice()
+                    copy[copy.findIndex(f => f.index === index)] = Object.assign({}, copy.find(f => f.index === index), { wanted: wanted })
+                    dlg.torrentFiles = copy
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: folderDialog
+        currentFolder: "file://" + dirField.text
+        onAccepted: dirField.text = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))
+    }
+
+    buttons: [
+        Button { text: qsTr("取消"); onClicked: dlg.close() },
+        Button {
+            kind: "primary"
+            iconName: "download"
+            text: dlg.lineCount > 1 ? qsTr("下载 %1 项").arg(dlg.lineCount) : qsTr("下载")
+            enabled: dlg.lineCount > 0
+            onClicked: dlg.submit()
+        }
+    ]
+}
