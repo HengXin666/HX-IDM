@@ -10,6 +10,8 @@
 //   hxidm --native-messaging             browser native messaging host (also Chrome / Firefox launch args):
 //                                         hands downloads to the running app (started hidden when none runs),
 //                                         the REST API (api/port, api/token) only as a fallback
+// SIGTERM / SIGINT / SIGHUP pause the downloads, save their resume data and exit 0. Exit 78 without touching anything
+// when the task database is newer than this build or cannot be opened.
 #include "AppController.h"
 #include "BuildInfo.h"
 #include "ImEnv.h"
@@ -22,6 +24,7 @@
 #include "wiring.h"
 
 #include <HxUi/HxUi.h>
+#include <core/QuitOnSignal.h>
 #include <nativehost.h>
 
 #include <QApplication>
@@ -29,6 +32,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QIcon>
+#include <QMessageBox>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
@@ -58,6 +62,21 @@ int runNativeHost(int argc, char *argv[])
         || !out.open(stdout, QIODevice::WriteOnly | QIODevice::Unbuffered))
         return 1;
     return hxidm::api::runNativeHost(in, out, nativeBridgeHandler(std::move(deps)));
+}
+
+constexpr int kRefuseExit = 78;   // EX_CONFIG; hx-idm.service does not restart on it (RestartPreventExitStatus)
+
+// The task database is newer than this build or unreadable: running would lose or overwrite the list.
+int refuseToRun(const QString &why, bool dialog)
+{
+    const QString text = QStringLiteral("HX-IDM 没有启动, 以免覆盖下载列表:\n%1\n\n"
+                                        "数据库没有被改动. 请运行写入它的那个版本 (packaging/update.sh 安装最新版), "
+                                        "或者把这个文件移走后以空列表启动")
+                             .arg(why);
+    fprintf(stderr, "hxidm: %s\n", qPrintable(text));
+    if (dialog)
+        QMessageBox::critical(nullptr, QStringLiteral("HX-IDM"), text);
+    return kRefuseExit;
 }
 
 bool hasArg(const QStringList &args, QLatin1StringView name)
@@ -161,6 +180,7 @@ int main(int argc, char *argv[])
     for (int size : {16, 22, 24, 32, 48, 64, 128, 256, 512})
         appIcon.addFile(QStringLiteral(":/icons/hx-idm-%1.png").arg(size), QSize(size, size));
     QApplication::setWindowIcon(appIcon);
+    hxidm::core::quitOnTerminationSignals();
 
     QCommandLineParser cli;
     cli.addHelpOption();
@@ -201,6 +221,8 @@ int main(int argc, char *argv[])
     opts.dataDir = scratchRun ? scratch.filePath(QStringLiteral("data"))
                             : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     auto runtime = AppRuntime::create(opts, settings.get());
+    if (const QString why = runtime->storeError(); !why.isEmpty())
+        return refuseToRun(why, !cli.isSet(hiddenOpt));
     AppController controller(&runtime->tasks(), settings.get(), opts.demo);
     controller.setRss(runtime->rss());
     auto syncPlugins = [&] {

@@ -53,6 +53,9 @@ public:
     void setUpstreamChecksActive(bool active);
     rss::RssService *rss();        // nullptr in demo
     quint16 apiPort() const;       // 0 when the API server is off
+    // Why the task database could not be used (newer than this build, unreadable); then nothing else is built
+    // and the app must not run. Empty when it opened.
+    QString storeError() const;
 
 signals:
     void pluginsChanged();

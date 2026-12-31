@@ -179,6 +179,8 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
     auto core = core::makeTaskManagerImpl({.dataDir = opts.dataDir, .maxRetries = d.value("download/retries").toInt()});
     d.core = core.get();
     d.tasks = std::move(core);
+    if (!d.core->isStoreOpen())
+        return rt;
     d.mirrorSettings();
 
     // Engines right after construction: restored tasks start on the first event-loop turn.
@@ -239,6 +241,7 @@ AppRuntime::~AppRuntime() = default;
 
 TaskManager &AppRuntime::tasks() { return *d->tasks; }
 bool AppRuntime::demo() const { return d->demo; }
+QString AppRuntime::storeError() const { return d->core ? d->core->store().error() : QString(); }
 rss::RssService *AppRuntime::rss() { return d->rss.get(); }
 quint16 AppRuntime::apiPort() const { return d->api ? d->api->port() : 0; }
 

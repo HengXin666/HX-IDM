@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a HX-IDM AppImage (built by CI, never here) for the current user. Idempotent; each file is written beside
 # its target and renamed over it, so a crash never leaves a half-written one.
-#   ~/Apps/HX-IDM.AppImage                                     the AppImage
+#   ~/Apps/HX-IDM.AppImage                                     the AppImage (the one it replaced: HX-IDM.AppImage.old)
 #   ~/.local/share/icons/hicolor/scalable/apps/hx-idm.svg      icon (and every NxN PNG the AppImage carries)
 #   ~/.local/share/applications/hx-idm.desktop                 desktop entry, Exec= the AppImage, magnet / .torrent
 #   ~/.config/systemd/user/hx-idm.service                      resident unit (--start-hidden), enabled, not started
@@ -14,8 +14,13 @@
 #                                                              a bare ~/.mozilla moves Firefox back to the legacy profile root
 #   ~/.config/{chromium,google-chrome,microsoft-edge}/NativeMessagingHosts/org.hx.idm.json
 #                                                              only with HXIDM_CHROMIUM_EXTENSION_ID, for installed browsers
+# The new AppImage must pass --version before it replaces anything. With --start the service is stopped (SIGTERM:
+# downloads pause and save), the task database is copied to <data>/backups/pre-install-<time>/ (newest 3 kept), and
+# the new build must stay active without restarting for HXIDM_HEALTH_SECS (10); otherwise the previous AppImage and
+# that database copy go back, the database the failed build left is kept beside the copy, and the script fails.
 # Usage: packaging/install-appimage.sh [--start] [--default-handler] [HX-IDM-<ver>-x86_64.AppImage]
-#   --start             also (re)start hx-idm.service now
+#        packaging/install-appimage.sh --rollback     swap HX-IDM.AppImage and .old, restart if running
+#   --start             also (re)start hx-idm.service now, behind the health gate above
 #   --default-handler   make HX-IDM the default app for magnet: links and .torrent files (otherwise the current
 #                       default for them is kept, written to mimeapps.list if it was only implicit)
 #   (default file: newest HX-IDM-*.AppImage in the current directory, then in dist/)
@@ -36,10 +41,14 @@ DESKTOP_DEST="${DATA_HOME}/applications/${DESKTOP_ID}"
 UNIT=hx-idm.service
 UNIT_DEST="${CONFIG_HOME}/systemd/user/${UNIT}"
 MIME_TYPES=(x-scheme-handler/magnet application/x-bittorrent)
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
 NATIVE_HOST=org.hx.idm
 NATIVE_LAUNCHER="${DATA_HOME}/hx-idm/native-host"
 FIREFOX_EXTENSION_ID="${HXIDM_FIREFOX_EXTENSION_ID:-hx-idm@hengxin666}"
 CHROMIUM_EXTENSION_ID="${HXIDM_CHROMIUM_EXTENSION_ID:-}"
+DATA_DIR="${DATA_HOME}/HX/HX-IDM"   # QStandardPaths::AppDataLocation for HX / HX-IDM
+BACKUPS="${DATA_DIR}/backups"
+HEALTH_SECS="${HXIDM_HEALTH_SECS:-10}"
 
 log() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -56,12 +65,60 @@ put() { # put <src> <dest> <mode>: copy beside dest, then rename over it
     mv -f "$2.new" "$2"
 }
 
+have_systemd() { command -v "${SYSTEMCTL}" >/dev/null && "${SYSTEMCTL}" --user show-environment >/dev/null 2>&1; }
+
+snapshot_db() { # copy the stopped app's database files to a new backups/pre-install-<time>/; prints that dir
+    local snap f
+    mkdir -p "${BACKUPS}"
+    snap="$(mktemp -d "${BACKUPS}/pre-install-$(date +%Y%m%d-%H%M%S).XXXX")"
+    for f in "${DATA_DIR}"/hxidm.sqlite{,-wal,-shm}; do if [[ -f "${f}" ]]; then cp -p "${f}" "${snap}/"; fi; done
+    ls -1dt "${BACKUPS}"/pre-install-* | tail -n +4 | xargs -r rm -rf --
+    printf '%s' "${snap}"
+}
+
+healthy() { # the unit stays active under one MainPID for HEALTH_SECS
+    local pid i
+    pid="$("${SYSTEMCTL}" --user show -p MainPID --value "${UNIT}")"
+    [[ "${pid}" != 0 ]] || return 1
+    for ((i = 0; i < HEALTH_SECS; i++)); do
+        sleep 1
+        "${SYSTEMCTL}" --user is-active --quiet "${UNIT}" || return 1
+        [[ "$("${SYSTEMCTL}" --user show -p MainPID --value "${UNIT}")" == "${pid}" ]] || return 1
+    done
+}
+
+show_journal() {
+    command -v journalctl >/dev/null && journalctl --user -u "${UNIT}" -n 20 --no-pager >&2 || true
+}
+
+restore_db() { # restore_db <snapshot>: the current files move to <snapshot>/failed, the copy goes back
+    local f
+    mkdir -p "$1/failed"
+    for f in "${DATA_DIR}"/hxidm.sqlite{,-wal,-shm}; do if [[ -f "${f}" ]]; then mv -f "${f}" "$1/failed/"; fi; done
+    for f in "$1"/hxidm.sqlite{,-wal,-shm}; do if [[ -f "${f}" ]]; then cp -p "${f}" "${DATA_DIR}/"; fi; done
+}
+
+if [[ "${1:-}" == --rollback ]]; then
+    [[ -f "${DEST}.old" ]] || die "no previous AppImage (${DEST}.old)"
+    log "rollback: ${DEST}.old <-> ${DEST}"
+    ln -f "${DEST}" "${DEST}.swap"
+    mv -f "${DEST}.old" "${DEST}"
+    mv -f "${DEST}.swap" "${DEST}.old"
+    if have_systemd && "${SYSTEMCTL}" --user is-active --quiet "${UNIT}"; then
+        "${SYSTEMCTL}" --user stop "${UNIT}"
+        "${SYSTEMCTL}" --user start "${UNIT}"
+        healthy || { show_journal; die "the previous build does not stay up; database copies: ${BACKUPS}"; }
+    fi
+    echo "rolled back ${DEST} (the newer one is ${DEST}.old; --rollback again to return to it)"
+    exit 0
+fi
+
 start=0 default_handler=0 src=""
 for arg in "$@"; do
     case "${arg}" in
         --start) start=1 ;;
         --default-handler) default_handler=1 ;;
-        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}"; exit 0 ;;
         -*) die "unknown option ${arg}" ;;
         *) src="${arg}" ;;
     esac
@@ -75,9 +132,12 @@ fi
 # type 2 AppImages carry "AI\x02" at offset 8
 [[ "$(od -An -c -j8 -N3 "${src}" | tr -d ' ')" == 'AI002' ]] || die "${src} is not a type 2 AppImage"
 src="$(readlink -f "${src}")"
+QT_QPA_PLATFORM=offscreen timeout 60 "${src}" --version >/dev/null 2>&1 \
+    || die "${src} does not start (--version failed); nothing was replaced"
 
 log "AppImage -> ${DEST}"
 if [[ "${src}" != "$(readlink -f "${DEST}" 2>/dev/null || true)" ]]; then
+    [[ -f "${DEST}" ]] && ln -f "${DEST}" "${DEST}.old"
     put "${src}" "${DEST}" 0755
 fi
 chmod 0755 "${DEST}"
@@ -134,13 +194,25 @@ done
 log "systemd user unit -> ${UNIT_DEST}"
 sed -E "s|^ExecStart=[^ ]+|ExecStart=${DEST}|" "${HERE}/${UNIT}" > "${tmp}/${UNIT}"
 put "${tmp}/${UNIT}" "${UNIT_DEST}" 0644
-SYSTEMCTL="${SYSTEMCTL:-systemctl}"
-if command -v "${SYSTEMCTL}" >/dev/null && "${SYSTEMCTL}" --user show-environment >/dev/null 2>&1; then
+if have_systemd; then
     "${SYSTEMCTL}" --user daemon-reload
     "${SYSTEMCTL}" --user enable "${UNIT}" >/dev/null 2>&1 || "${SYSTEMCTL}" --user enable "${UNIT}"
     if [[ ${start} == 1 ]]; then
-        log "restart ${UNIT}"
-        "${SYSTEMCTL}" --user restart "${UNIT}"
+        log "restart ${UNIT} (health gate ${HEALTH_SECS}s)"
+        "${SYSTEMCTL}" --user stop "${UNIT}"
+        snap="$(snapshot_db)"
+        "${SYSTEMCTL}" --user start "${UNIT}" || true
+        if ! healthy; then
+            show_journal
+            [[ -f "${DEST}.old" ]] || die "${UNIT} did not stay up and there is no previous AppImage"
+            log "unhealthy: back to the previous AppImage and the database from ${snap}"
+            "${SYSTEMCTL}" --user stop "${UNIT}" || true
+            mv -f "${DEST}.old" "${DEST}"
+            restore_db "${snap}"
+            "${SYSTEMCTL}" --user start "${UNIT}"
+            healthy || die "the previous build does not stay up either; see the journal above"
+            die "the new build failed the health gate; rolled back (its database: ${snap}/failed)"
+        fi
     fi
 else
     echo "warning: no systemd user session; ${UNIT} installed but not enabled" >&2

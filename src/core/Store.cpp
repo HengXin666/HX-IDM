@@ -71,15 +71,28 @@ bool Store::exec(const QString &sql) const
 
 bool Store::open(const QString &path)
 {
+    m_error.clear();
     QDir().mkpath(QFileInfo(path).absolutePath());
     m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connection);
     m_db.setDatabaseName(path);
-    if (!m_db.open()) {
-        qCWarning(lcCore) << "cannot open store" << path << m_db.lastError().text();
-        return false;
-    }
-    return exec(QStringLiteral("PRAGMA journal_mode=WAL")) && exec(QStringLiteral("PRAGMA synchronous=NORMAL"))
-        && migrate();
+    if (!m_db.open())
+        return fail(QStringLiteral("cannot open %1: %2").arg(path, m_db.lastError().text()));
+    const int found = schemaVersion();
+    const int latest = int(migrations().size());
+    if (found > latest)
+        return fail(QStringLiteral("%1 has schema v%2, newer than this build (v%3)").arg(path).arg(found).arg(latest));
+    if (!exec(QStringLiteral("PRAGMA journal_mode=WAL")) || !exec(QStringLiteral("PRAGMA synchronous=NORMAL"))
+        || !migrate())
+        return fail(QStringLiteral("cannot migrate %1 from schema v%2 to v%3").arg(path).arg(found).arg(latest));
+    return true;
+}
+
+bool Store::fail(const QString &why)
+{
+    qCWarning(lcCore).noquote() << why;
+    m_error = why;
+    m_db.close();
+    return false;
 }
 
 bool Store::isOpen() const { return m_db.isValid() && m_db.isOpen(); }
@@ -106,10 +119,6 @@ bool Store::migrate()
     if (version == 0 && !exec(QStringLiteral("INSERT INTO schema_version (version) VALUES (0)")))
         return false;
     const auto &steps = migrations();
-    if (version > steps.size()) {
-        qCWarning(lcCore) << "store schema" << version << "is newer than this build" << steps.size();
-        return false;
-    }
     for (; version < steps.size(); ++version) {
         m_db.transaction();
         bool ok = true;
