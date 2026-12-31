@@ -211,6 +211,9 @@ int main(int argc, char *argv[])
     if (recreating)
         return recreateCheck(ui, std::max(2, cli.value(recreateOpt).toInt()));
 
+    // HX-Island 的「打开」按钮 (docs/island.md)
+    QObject::connect(runtime.get(), &AppRuntime::showRequested, &ui, &UiHost::showOrCreateWindow);
+
     SingleInstance instance(instanceName);
     if (handoff) {
         if (!instance.listen() && SingleInstance::send(instanceName, *handoff))
