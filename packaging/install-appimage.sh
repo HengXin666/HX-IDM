@@ -5,12 +5,19 @@
 #   ~/.local/share/icons/hicolor/scalable/apps/hx-idm.svg      icon (and every NxN PNG the AppImage carries)
 #   ~/.local/share/applications/hx-idm.desktop                 desktop entry, Exec= the AppImage, magnet / .torrent
 #   ~/.config/systemd/user/hx-idm.service                      resident unit (--start-hidden), enabled, not started
+#   ~/.local/share/hx-idm/native-host                          browser native messaging host: the AppImage in
+#                                                              --native-messaging mode (starts HX-IDM when needed)
+#   ~/.mozilla/native-messaging-hosts/org.hx.idm.json          Firefox host manifest (extension hx-idm@hengxin666)
+#   ~/.config/{chromium,google-chrome,microsoft-edge}/NativeMessagingHosts/org.hx.idm.json
+#                                                              only with HXIDM_CHROMIUM_EXTENSION_ID, for installed browsers
 # Usage: packaging/install-appimage.sh [--start] [--default-handler] [HX-IDM-<ver>-x86_64.AppImage]
 #   --start             also (re)start hx-idm.service now
 #   --default-handler   make HX-IDM the default app for magnet: links and .torrent files (otherwise the current
 #                       default for them is kept, written to mimeapps.list if it was only implicit)
 #   (default file: newest HX-IDM-*.AppImage in the current directory, then in dist/)
-# Environment: APPS_DIR (default ~/Apps)
+# Environment: APPS_DIR (default ~/Apps), SYSTEMCTL (default systemctl; false = leave the unit alone),
+#   HXIDM_FIREFOX_EXTENSION_ID (default hx-idm@hengxin666),
+#   HXIDM_CHROMIUM_EXTENSION_ID (the 32-letter id chrome://extensions shows; unset: no Chromium manifests)
 set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +32,10 @@ DESKTOP_DEST="${DATA_HOME}/applications/${DESKTOP_ID}"
 UNIT=hx-idm.service
 UNIT_DEST="${CONFIG_HOME}/systemd/user/${UNIT}"
 MIME_TYPES=(x-scheme-handler/magnet application/x-bittorrent)
+NATIVE_HOST=org.hx.idm
+NATIVE_LAUNCHER="${DATA_HOME}/hx-idm/native-host"
+FIREFOX_EXTENSION_ID="${HXIDM_FIREFOX_EXTENSION_ID:-hx-idm@hengxin666}"
+CHROMIUM_EXTENSION_ID="${HXIDM_CHROMIUM_EXTENSION_ID:-}"
 
 log() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -46,7 +57,7 @@ for arg in "$@"; do
     case "${arg}" in
         --start) start=1 ;;
         --default-handler) default_handler=1 ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
         -*) die "unknown option ${arg}" ;;
         *) src="${arg}" ;;
     esac
@@ -119,15 +130,38 @@ done
 log "systemd user unit -> ${UNIT_DEST}"
 sed -E "s|^ExecStart=[^ ]+|ExecStart=${DEST}|" "${HERE}/${UNIT}" > "${tmp}/${UNIT}"
 put "${tmp}/${UNIT}" "${UNIT_DEST}" 0644
-if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
-    systemctl --user daemon-reload
-    systemctl --user enable "${UNIT}" >/dev/null 2>&1 || systemctl --user enable "${UNIT}"
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+if command -v "${SYSTEMCTL}" >/dev/null && "${SYSTEMCTL}" --user show-environment >/dev/null 2>&1; then
+    "${SYSTEMCTL}" --user daemon-reload
+    "${SYSTEMCTL}" --user enable "${UNIT}" >/dev/null 2>&1 || "${SYSTEMCTL}" --user enable "${UNIT}"
     if [[ ${start} == 1 ]]; then
         log "restart ${UNIT}"
-        systemctl --user restart "${UNIT}"
+        "${SYSTEMCTL}" --user restart "${UNIT}"
     fi
 else
     echo "warning: no systemd user session; ${UNIT} installed but not enabled" >&2
+fi
+
+# Browser native messaging: Firefox (and Chromium when its extension id is given) start this launcher, which runs the
+# AppImage as host org.hx.idm; the host hands downloads to the running HX-IDM and starts it hidden when none runs
+json_str() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1" 2>/dev/null || printf '"%s"' "$1"; }
+log "native messaging host ${NATIVE_HOST} -> ${NATIVE_LAUNCHER}"
+printf '#!/bin/sh\n# %s native messaging host for HX-IDM (written by install-appimage.sh)\nexec %q --native-messaging "$@"\n' \
+    "${NATIVE_HOST}" "${DEST}" > "${tmp}/native-host"
+put "${tmp}/native-host" "${NATIVE_LAUNCHER}" 0755
+native_manifest() { # native_manifest <allowed key> <allowed value> <dest dir>
+    printf '{\n  "name": "%s",\n  "description": "HX-IDM native messaging host",\n  "path": %s,\n  "type": "stdio",\n  "%s": [%s]\n}\n' \
+        "${NATIVE_HOST}" "$(json_str "${NATIVE_LAUNCHER}")" "$1" "$(json_str "$2")" > "${tmp}/${NATIVE_HOST}.json"
+    put "${tmp}/${NATIVE_HOST}.json" "$3/${NATIVE_HOST}.json" 0644
+    log "  $3/${NATIVE_HOST}.json"
+}
+native_manifest allowed_extensions "${FIREFOX_EXTENSION_ID}" "${HOME}/.mozilla/native-messaging-hosts"
+if [[ -n "${CHROMIUM_EXTENSION_ID}" ]]; then
+    [[ "${CHROMIUM_EXTENSION_ID}" =~ ^[a-p]{32}$ ]] || die "HXIDM_CHROMIUM_EXTENSION_ID is not a Chromium extension id"
+    for b in chromium google-chrome microsoft-edge; do
+        [[ -d "${CONFIG_HOME}/${b}" ]] || continue
+        native_manifest allowed_origins "chrome-extension://${CHROMIUM_EXTENSION_ID}/" "${CONFIG_HOME}/${b}/NativeMessagingHosts"
+    done
 fi
 
 for pd in "${previous_defaults[@]}"; do
