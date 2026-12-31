@@ -1,52 +1,212 @@
 #include "wiring.h"
 
+#include "AppSettings.h"
 #include "DemoTaskManager.h"
+#include "wiringparts.h"
 
+#include <apiserver.h>
+#include <bt.h>
+#include <core/core.h>
+#include <hooks.h>
+#include <http.h>
+#include <media.h>
+#include <plugin/pluginhost.h>
+#include <rss.h>
+
+#include <QDir>
 #include <QJsonArray>
-#include <QJsonDocument>
+#include <QLoggingCategory>
+
+Q_LOGGING_CATEGORY(lcWiring, "hxidm.app.wiring")
 
 namespace hxidm::app {
 
-std::unique_ptr<hxidm::TaskManager> makeAppTaskManager(const AppWiringOptions &opts, QObject *parent)
+// Members are declared in construction order and destroyed in reverse: the API server, RSS and the plugin host go
+// before the TaskManager (its Registry holds the host's proxies), hooks and engines after it (jobs and the
+// Registry point at them until the TaskManager is gone).
+struct AppRuntime::Impl {
+    AppSettings *settings = nullptr;
+    bool demo = false;
+    std::vector<std::unique_ptr<Engine>> engines;
+    std::vector<std::unique_ptr<Hook>> hooks;
+    std::unique_ptr<DefaultsAccelerator> defaults;
+    std::unique_ptr<TaskManager> tasks;
+    core::TaskManagerImpl *core = nullptr;
+    std::unique_ptr<StorePluginSettings> pluginStore;
+    std::unique_ptr<plugin::PluginHost> plugins;
+    std::unique_ptr<rss::RssService> rss;
+    std::unique_ptr<api::ApiServer> api;
+
+    QVariant value(const char *key) const { return settings->value(QString::fromLatin1(key)); }
+    void mirrorSettings();
+    void applySchedule();
+    void applyHooks();
+    void applyApi();
+    QJsonArray pluginJson() const;
+};
+
+void AppRuntime::Impl::mirrorSettings()
 {
-    // TODO(lead): when !opts.demo, build core::TaskManager here (Store at opts.dataDir, http/bt/media engines,
-    // PluginHost) and return it. Until then every run uses the demo manager.
-    Q_UNUSED(opts)
-    return std::make_unique<DemoTaskManager>(parent);
+    // Core Settings hold what the core side reads (bt session, API, hooks); AppSettings stays the UI's store.
+    for (auto it = AppSettings::defaults().begin(); it != AppSettings::defaults().end(); ++it)
+        core->settings().setRaw(it.key(), QJsonValue::fromVariant(settings->value(it.key())));
 }
 
-namespace {
-QJsonObject schema(const char *json)
+// 按计划启动和停止 off: every queue's cron pair is parked in AppSettings and cleared in core, so core runs the
+// queues all day; on: parked pairs go back to the queues that have none.
+void AppRuntime::Impl::applySchedule()
 {
-    return QJsonDocument::fromJson(QByteArray(json)).object();
+    const bool on = value("queue/scheduleOn").toBool();
+    for (QueueConfig q : tasks->queues()) {
+        const QString parked = QStringLiteral("queue/parked/%1").arg(q.name);
+        if (!on && (!q.scheduleCron.isEmpty() || !q.stopCron.isEmpty())) {
+            settings->setValue(parked, QStringList{q.scheduleCron, q.stopCron});
+            q.scheduleCron.clear();
+            q.stopCron.clear();
+            tasks->setQueue(q);
+        } else if (on && q.scheduleCron.isEmpty() && q.stopCron.isEmpty()) {
+            const QStringList pair = settings->value(parked).toStringList();
+            if (pair.size() != 2)
+                continue;
+            q.scheduleCron = pair[0];
+            q.stopCron = pair[1];
+            tasks->setQueue(q);
+        }
+    }
 }
-} // namespace
 
-AppPluginHost makeAppPluginHost(hxidm::TaskManager &tasks, const AppWiringOptions &opts)
+void AppRuntime::Impl::applyHooks()
 {
-    // TODO(lead): list PluginHost::plugins() and forward enable / configure to it.
-    Q_UNUSED(tasks)
-    Q_UNUSED(opts)
+    for (const auto &h : hooks)
+        core->registryImpl().removeHook(h.get());
+    hooks.clear();
+    const QUrl webhook(value("hooks/webhookUrl").toString());
+    if (webhook.isValid() && !webhook.isEmpty()) {
+        hooks::WebhookConfig cfg;
+        cfg.url = webhook;
+        cfg.secret = value("hooks/webhookSecret").toString().toUtf8();
+        hooks.push_back(hooks::makeWebhookHook({cfg}));
+    }
+    hooks::PostProcessConfig post;
+    post.moveByCategory = value("hooks/moveByCategory").toBool();
+    post.categoryRoot = value("hooks/categoryRoot").toString();
+    post.command = value("hooks/command").toString();
+    post.remux = value("hooks/remux").toBool();
+    hooks.push_back(hooks::makePostProcessHook(std::move(post)));
+    for (const auto &h : hooks)
+        core->registry().addHook(h.get());
+}
+
+void AppRuntime::Impl::applyApi()
+{
+    api.reset();
+    if (!value("api/enabled").toBool())
+        return;
+    api::ApiServerConfig cfg;
+    cfg.port = quint16(value("api/port").toUInt());
+    cfg.token = value("api/token").toString();
+    cfg.plugins = [this] { return pluginJson(); };
+    api = std::make_unique<api::ApiServer>(*tasks, cfg);
+    if (!api->start()) {
+        qCWarning(lcWiring) << "API server:" << api->errorString();
+        api.reset();
+    }
+}
+
+QJsonArray AppRuntime::Impl::pluginJson() const
+{
+    QJsonArray out;
+    if (!plugins)
+        return out;
+    for (const auto &p : plugins->plugins())
+        out.append(QJsonObject{{QStringLiteral("id"), p.info.id}, {QStringLiteral("name"), p.info.name},
+                               {QStringLiteral("version"), p.info.version},
+                               {QStringLiteral("description"), p.info.description},
+                               {QStringLiteral("enabled"), p.enabled}, {QStringLiteral("error"), p.error},
+                               {QStringLiteral("kind"), p.kind == plugin::PluginKind::Cpp ? "cpp" : "js"}});
+    return out;
+}
+
+std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, AppSettings *settings)
+{
+    std::unique_ptr<AppRuntime> rt(new AppRuntime);
+    rt->d = std::make_unique<Impl>();
+    Impl &d = *rt->d;
+    d.settings = settings;
+    d.demo = opts.demo;
+    if (opts.demo) {
+        d.tasks = std::make_unique<DemoTaskManager>();
+        return rt;
+    }
+
+    auto core = core::makeTaskManagerImpl({.dataDir = opts.dataDir, .maxRetries = d.value("download/retries").toInt()});
+    d.core = core.get();
+    d.tasks = std::move(core);
+    d.mirrorSettings();
+
+    // Engines right after construction: restored tasks start on the first event-loop turn.
+    d.engines.push_back(http::makeEngine());
+    d.engines.push_back(bt::makeEngine(QDir(opts.dataDir).filePath(QStringLiteral("bt")), btSettings(d.core->settings())));
+    d.engines.push_back(media::makeHlsEngine());
+    d.engines.push_back(media::makeDashEngine());
+    for (const auto &e : d.engines)
+        d.core->registry().addEngine(e.get());
+    d.defaults = std::make_unique<DefaultsAccelerator>([settings](const QString &k) { return settings->value(k); });
+    d.core->registry().addAccelerator(d.defaults.get());
+    d.applyHooks();
+    d.applySchedule();
+
+    d.pluginStore = std::make_unique<StorePluginSettings>(d.core->store());
+    QStringList dirs = opts.pluginDirs;
+    if (dirs.isEmpty()) {
+        dirs = plugin::PluginHost::defaultSearchDirs();
+#ifdef HXIDM_PLUGIN_BUILD_DIR
+        dirs.append(QStringLiteral(HXIDM_PLUGIN_BUILD_DIR));
+#endif
+    }
+    d.plugins = std::make_unique<plugin::PluginHost>(d.core->registry(), dirs, *d.pluginStore);
+    d.plugins->loadAll();
+    for (const auto &p : d.plugins->plugins())   // the 插件 page shows what the host actually did
+        settings->setValue(QStringLiteral("plugins/%1/enabled").arg(p.info.id), p.enabled);
+    connect(d.plugins.get(), &plugin::PluginHost::pluginsChanged, rt.get(), &AppRuntime::pluginsChanged);
+    connect(d.plugins.get(), &plugin::PluginHost::logMessage, rt.get(),
+            [](const QString &id, const QString &msg) { qCInfo(lcWiring).noquote() << id << msg; });
+
+    core::Store &store = d.core->store();
+    d.rss = std::make_unique<rss::RssService>(*d.tasks, rssStorage(store));
+    d.rss->setAutoRefresh(true);
+    d.applyApi();
+
+    connect(settings, &AppSettings::changed, rt.get(), [&d](const QString &key, const QVariant &value) {
+        if (!key.startsWith(QLatin1String("queue/parked/")))
+            d.core->settings().setRaw(key, QJsonValue::fromVariant(value));
+        if (key.startsWith(QLatin1String("queue/")))
+            d.applySchedule();
+        else if (key.startsWith(QLatin1String("hooks/")))
+            d.applyHooks();
+        else if (key.startsWith(QLatin1String("api/")))
+            d.applyApi();
+    });
+    return rt;
+}
+
+AppRuntime::~AppRuntime() = default;
+
+TaskManager &AppRuntime::tasks() { return *d->tasks; }
+bool AppRuntime::demo() const { return d->demo; }
+rss::RssService *AppRuntime::rss() { return d->rss.get(); }
+quint16 AppRuntime::apiPort() const { return d->api ? d->api->port() : 0; }
+
+AppPluginHost AppRuntime::pluginHost()
+{
+    if (d->demo)
+        return demoPluginHost();
     AppPluginHost host;
-    host.plugins = {
-        {QStringLiteral("hx.example-resolver"), QStringLiteral("网页媒体嗅探"), QStringLiteral("1.0.0"),
-         QStringLiteral("从普通网页里找出视频、音频和 m3u8 地址"),
-         schema(R"J({"order":["minSize","types","cookies"],"properties":{
-            "minSize":{"type":"integer","title":"最小文件 (KB)","default":512,"description":"更小的资源不列出"},
-            "types":{"type":"string","title":"类型","enum":["全部","仅视频","仅音频"],"default":"全部"},
-            "cookies":{"type":"boolean","title":"带上浏览器 Cookie","default":true}}})J")},
-        {QStringLiteral("hx.example-accelerator"), QStringLiteral("镜像加速"), QStringLiteral("0.3.1"),
-         QStringLiteral("为常见开源下载加入就近镜像, 多源并发"),
-         schema(R"J({"properties":{"region":{"type":"string","title":"地区","enum":["自动","中国大陆","日本","欧洲"],
-            "default":"自动"},"maxMirrors":{"type":"integer","title":"最多镜像数","default":4}}})J")},
-        {QStringLiteral("hx.example-cpp"), QStringLiteral("完成后处理"), QStringLiteral("0.1.0"),
-         QStringLiteral("下载完成后解压、移动或调用命令 (C++ 钩子)"),
-         schema(R"J({"properties":{"unzip":{"type":"boolean","title":"自动解压","default":false},
-            "command":{"type":"string","title":"完成后执行","default":"","description":"%f 为文件路径"}}})J")},
-        {QStringLiteral("hx.netdisk"), QStringLiteral("网盘解析"), QStringLiteral("0.2.0"),
-         QStringLiteral("解析分享链接为直链 (需登录)"),
-         schema(R"J({"properties":{"token":{"type":"string","format":"password","title":"访问令牌","default":""}}})J")},
-    };
+    for (const auto &p : d->plugins->plugins())
+        host.plugins.append(p.info);
+    plugin::PluginHost *h = d->plugins.get();
+    host.setEnabled = [h](const QString &id, bool on) { h->setEnabled(id, on); };
+    host.configure = [h](const QString &id, const QJsonObject &s) { h->configure(id, s); };
     return host;
 }
 

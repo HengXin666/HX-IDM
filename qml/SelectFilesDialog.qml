@@ -16,7 +16,7 @@ Dialog {
     function openFor(id) {
         const t = app.tasks.get(id)
         taskId = id
-        text = t.name
+        text = t.name || ""
         files = (t.files || []).map(f => Object.assign({}, f))
         open()
     }

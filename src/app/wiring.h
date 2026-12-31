@@ -1,21 +1,30 @@
-// The one seam between the app and the core. The lead swaps the bodies in wiring.cpp for the real core
-// (core::TaskManager with engines and the plugin host); nothing else in src/app names a concrete core type.
+// The one seam between the app and the core. AppRuntime builds and owns everything behind the UI: the core
+// TaskManager (SQLite under dataDir), the http / bt / hls / dash engines, the plugin host, the built-in hooks, RSS
+// and the API server, and applies AppSettings to them. With demo set it owns a DemoTaskManager instead.
+//   auto rt = AppRuntime::create({.dataDir = dir}, &settings);   // tasks restore on the first event-loop turn
+//   AppController controller(&rt->tasks(), &settings, rt->demo());
 #pragma once
 
 #include <hxidm/services.h>
 
+#include <QJsonObject>
+#include <QObject>
 #include <functional>
 #include <memory>
 
+namespace hxidm::rss {
+class RssService;
+}
+
 namespace hxidm::app {
+
+class AppSettings;
 
 struct AppWiringOptions {
     bool demo = false;            // --demo: animated fake tasks, no network, no disk writes
-    QString dataDir;              // <AppData>: database, plugins, resume blobs
+    QString dataDir;              // <AppData>: database, plugins, bt state
+    QStringList pluginDirs;       // empty = PluginHost::defaultSearchDirs() + the build's plugin output dir
 };
-
-// The TaskManager the UI drives. Called once at start-up; parent owns nothing, the caller owns the result.
-std::unique_ptr<hxidm::TaskManager> makeAppTaskManager(const AppWiringOptions &opts, QObject *parent = nullptr);
 
 // Plugins for the 插件 settings page and how the page talks back to the plugin host.
 struct AppPluginHost {
@@ -23,6 +32,26 @@ struct AppPluginHost {
     std::function<void(const QString &id, bool enabled)> setEnabled;
     std::function<void(const QString &id, const QJsonObject &settings)> configure;
 };
-AppPluginHost makeAppPluginHost(hxidm::TaskManager &tasks, const AppWiringOptions &opts);
+
+class AppRuntime : public QObject {
+    Q_OBJECT
+public:
+    static std::unique_ptr<AppRuntime> create(const AppWiringOptions &opts, AppSettings *settings);
+    ~AppRuntime() override;
+
+    TaskManager &tasks();
+    bool demo() const;
+    AppPluginHost pluginHost();
+    rss::RssService *rss();        // nullptr in demo
+    quint16 apiPort() const;       // 0 when the API server is off
+
+signals:
+    void pluginsChanged();
+
+private:
+    AppRuntime() = default;
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
 
 } // namespace hxidm::app

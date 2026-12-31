@@ -1,6 +1,6 @@
 # hxidm: the QML desktop app (owner W5). Talks to the core only through include/hxidm/services.h;
-# makeAppTaskManager() in wiring.cpp is the single place the real core gets plugged in.
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets)   # Quick, QuickControls2 come global from HxUi
+# AppRuntime (wiring.cpp, lib hxidm_wiring) is the single place the real core gets plugged in.
+# Widgets is found at the root; Quick, QuickControls2 come global from HxUi.
 
 qt_add_library(hxidm_appmodels STATIC
     TaskListModel.h TaskListModel.cpp
@@ -11,15 +11,22 @@ qt_add_library(hxidm_appmodels STATIC
     AppController.h AppController.cpp
     AppSettings.h AppSettings.cpp
     PluginListModel.h PluginListModel.cpp
+    RssBridge.h RssBridge.cpp
 )
 target_include_directories(hxidm_appmodels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract Qt6::Core Qt6::Gui)
+target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract hxidm_rss Qt6::Core Qt6::Gui)
+
+# AppRuntime: the real core, engines, plugin host, hooks, RSS and API behind the UI (also used by tests/e2e).
+qt_add_library(hxidm_wiring STATIC wiring.h wiring.cpp wiringparts.h wiringparts.cpp wiringdemo.cpp)
+target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http hxidm_bt hxidm_media
+    hxidm_plugin hxidm_hooks hxidm_rss hxidm_api)
+target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
+add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
 
 qt_add_executable(hxidm
     main.cpp
     TrayController.h TrayController.cpp
     Screenshooter.h Screenshooter.cpp
-    wiring.h wiring.cpp
 )
 
 set(_qml_dir ${CMAKE_SOURCE_DIR}/qml)
@@ -34,7 +41,7 @@ qt_add_qml_module(hxidm
     VERSION 1.0
     QML_FILES ${_qml_files}
 )
-target_link_libraries(hxidm PRIVATE hxidm_appmodels Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(hxidm PRIVATE hxidm_wiring Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
 hxui_link(hxidm)
 
 if(HXIDM_BUILD_TESTS)

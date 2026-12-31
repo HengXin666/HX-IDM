@@ -1,7 +1,10 @@
 // hxidm: the HX-IDM desktop app.
 //   hxidm [--demo] [--theme dark|light] [--minimized]
-//   hxidm --demo --screenshot-dir DIR    every page and dialog in dark and light to DIR/*.png, then quit
-//                                         (QT_QPA_PLATFORM=offscreen works; motion is reduced for final states)
+//   hxidm [--demo] --screenshot-dir DIR  every page and dialog in dark and light to DIR/*.png, then quit
+//                                         (QT_QPA_PLATFORM=offscreen works; motion is reduced for final states;
+//                                         without --demo the real core runs on a scratch data dir)
+//   hxidm --native-messaging             browser native messaging host (also Chrome / Firefox launch args):
+//                                         forwards to the running app's REST API (api/port, api/token)
 #include "AppController.h"
 #include "DemoTaskManager.h"
 #include "Screenshooter.h"
@@ -9,6 +12,7 @@
 #include "wiring.h"
 
 #include <HxUi/HxUi.h>
+#include <nativehost.h>
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -21,8 +25,28 @@
 
 using namespace hxidm::app;
 
+namespace {
+// Before any GUI: the browser talks to this process over stdin / stdout only.
+int runNativeHost(int argc, char *argv[])
+{
+    QCoreApplication host(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("HX-IDM"));
+    QCoreApplication::setOrganizationName(QStringLiteral("HX"));
+    const AppSettings settings;
+    const QUrl base(QStringLiteral("http://127.0.0.1:%1").arg(settings.value(QStringLiteral("api/port")).toUInt()));
+    return hxidm::api::runNativeMessagingHost(
+        hxidm::api::ApiClient(base, settings.value(QStringLiteral("api/token")).toString()));
+}
+} // namespace
+
 int main(int argc, char *argv[])
 {
+    QStringList args;
+    for (int i = 1; i < argc; ++i)
+        args.append(QString::fromLocal8Bit(argv[i]));
+    if (hxidm::api::isNativeMessagingLaunch(args))
+        return runNativeHost(argc, argv);
+
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("HX-IDM"));
     QApplication::setOrganizationName(QStringLiteral("HX"));
@@ -52,16 +76,22 @@ int main(int argc, char *argv[])
                              : std::make_unique<AppSettings>(nullptr);
 
     AppWiringOptions opts;
-    opts.demo = cli.isSet(demoOpt) || shooting;
-    opts.dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    auto tasks = makeAppTaskManager(opts, nullptr);
-    AppController controller(tasks.get(), settings.get(), opts.demo);
-    AppPluginHost pluginHost = makeAppPluginHost(*tasks, opts);
-    controller.pluginList().setPlugins(pluginHost.plugins);
-    controller.pluginList().onEnabledChanged = pluginHost.setEnabled;
-    controller.pluginList().onConfigured = pluginHost.configure;
+    opts.demo = cli.isSet(demoOpt);
+    opts.dataDir = shooting ? scratch.filePath(QStringLiteral("data"))
+                            : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    auto runtime = AppRuntime::create(opts, settings.get());
+    AppController controller(&runtime->tasks(), settings.get(), opts.demo);
+    controller.setRss(runtime->rss());
+    auto syncPlugins = [&] {
+        const AppPluginHost host = runtime->pluginHost();
+        controller.pluginList().setPlugins(host.plugins);
+        controller.pluginList().onEnabledChanged = host.setEnabled;
+        controller.pluginList().onConfigured = host.configure;
+    };
+    syncPlugins();
+    QObject::connect(runtime.get(), &AppRuntime::pluginsChanged, &controller, syncPlugins, Qt::QueuedConnection);
 
-    if (auto *demo = qobject_cast<DemoTaskManager *>(tasks.get()); demo && shooting) {
+    if (auto *demo = qobject_cast<DemoTaskManager *>(&runtime->tasks()); demo && shooting) {
         demo->setRunning(false);           // a still world: every shot shows the same numbers
         controller.setSampling(false);
         for (int i = 0; i < AppController::kHistory; ++i) {

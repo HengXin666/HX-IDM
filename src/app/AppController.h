@@ -7,6 +7,7 @@
 
 #include "AppSettings.h"
 #include "PluginListModel.h"
+#include "RssBridge.h"
 #include "TaskFilterModel.h"
 #include "TaskListModel.h"
 
@@ -19,6 +20,7 @@ class AppController : public QObject {
     Q_PROPERTY(QObject *tasks READ tasks CONSTANT)
     Q_PROPERTY(QObject *filtered READ filtered CONSTANT)
     Q_PROPERTY(QObject *plugins READ plugins CONSTANT)
+    Q_PROPERTY(QObject *rss READ rss CONSTANT)
     Q_PROPERTY(QVariantList downHistory READ downHistory NOTIFY speedSampled)
     Q_PROPERTY(QVariantList upHistory READ upHistory NOTIFY speedSampled)
     Q_PROPERTY(double downSpeed READ downSpeed NOTIFY speedSampled)
@@ -36,6 +38,8 @@ public:
     QObject *filtered() { return &filter_; }
     QObject *plugins() { return &plugins_; }
     PluginListModel &pluginList() { return plugins_; }
+    QObject *rss() { return &rss_; }
+    void setRss(rss::RssService *service) { rss_.setService(service); }
     QVariantList downHistory() const { return downHistory_; }
     QVariantList upHistory() const { return upHistory_; }
     double downSpeed() const { return down_; }
@@ -96,6 +100,7 @@ private:
     TaskListModel model_;
     TaskFilterModel filter_;
     PluginListModel plugins_;
+    RssBridge rss_;
     QTimer sampler_;
     QVariantList downHistory_, upHistory_;
     double down_ = 0, up_ = 0;

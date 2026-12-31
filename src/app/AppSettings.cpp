@@ -26,13 +26,16 @@ const QVariantMap &AppSettings::defaults()
         {QStringLiteral("bt/seedRatio"), 1.0},
         {QStringLiteral("bt/seedMinutes"), 60},
         {QStringLiteral("bt/dht"), true},
-        {QStringLiteral("queue/maxActive"), 3},
         {QStringLiteral("queue/scheduleOn"), false},
-        {QStringLiteral("queue/startAt"), QStringLiteral("02:00")},
-        {QStringLiteral("queue/stopAt"), QStringLiteral("07:00")},
         {QStringLiteral("api/enabled"), false},
         {QStringLiteral("api/port"), 17800},
         {QStringLiteral("api/token"), QString()},
+        {QStringLiteral("hooks/webhookUrl"), QString()},      // POST on every task event when set
+        {QStringLiteral("hooks/webhookSecret"), QString()},
+        {QStringLiteral("hooks/moveByCategory"), false},
+        {QStringLiteral("hooks/categoryRoot"), QString()},
+        {QStringLiteral("hooks/command"), QString()},         // run after completion: {path} {name} {dir}
+        {QStringLiteral("hooks/remux"), true},
         {QStringLiteral("appearance/theme"), QStringLiteral("system")},
         {QStringLiteral("ui/groupBySeries"), false},
     };
