@@ -5,10 +5,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml Network Sql Concurrent Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml Network Sql Concurrent Test HttpServer WebSockets)
+# Found here, not only in the module dirs, so Qt's executable finalizer sees every imported target
+# (otherwise: "target mentioned as a dependency ... but not declared").
+option(HXIDM_BUILD_APP "Build the QML app (needs HX-UI-Qt)" ON)
+if(HXIDM_BUILD_APP)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets)
+endif()
 qt_standard_project_setup(REQUIRES 6.8)
 
-option(HXIDM_BUILD_APP "Build the QML app (needs HX-UI-Qt)" ON)
 option(HXIDM_BUILD_TESTS "Build tests" ON)
 
 # Contract headers: the only thing modules share.
