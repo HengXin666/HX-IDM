@@ -17,15 +17,11 @@ Flickable {
         width: view.width
         spacing: Theme.space3
 
-        // TODO(W6): switch to SegmentMap
-        SegmentBar {
+        TaskCellMap {
             Layout.fillWidth: true
-            visible: (view.t.mapParts || []).length > 0
-            segments: view.t.mapParts || []
+            t: view.t
             thickness: 10
-            gap: 1
-            legend: false
-            label: v => qsTr("%1 格").arg(v)
+            gridRows: 4
         }
         MapSummary { visible: (view.t.segmentsLevels || []).length > 0; levels: view.t.segmentsLevels || []; unit: view.t.engine === "bt" ? qsTr("块") : view.t.engine === "http" ? qsTr("格") : qsTr("片") }
 

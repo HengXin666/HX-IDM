@@ -12,14 +12,12 @@ ColumnLayout {
     readonly property var levels: t.segmentsLevels || []
     spacing: Theme.space3
 
-    // TODO(W6): switch to SegmentMap
-    SegmentBar {
+    TaskCellMap {
         Layout.fillWidth: true
-        segments: view.t.mapParts || []
+        t: view.t
         thickness: 14
-        gap: 1
-        legend: false
-        label: v => qsTr("%1 格").arg(v)
+        gridRows: 8
+        legend: true
     }
     MapSummary { levels: view.levels; unit: view.t.engine === "bt" ? qsTr("块") : view.t.engine === "http" ? qsTr("格") : qsTr("片") }
 

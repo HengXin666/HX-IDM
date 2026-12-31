@@ -37,16 +37,17 @@ Rectangle {
                 font.features: { "tnum": 1 }
             }
         }
-        // TODO(W6): switch to SpeedGraph
-        AreaChart {
+        SpeedGraph {
             Layout.fillWidth: true
             chartHeight: 44
-            axes: false
+            down: app.downHistory
+            up: app.upHistory
+            windowSeconds: 60
+            sampleSeconds: 1
+            summary: false
             legend: false
-            capacity: 60
-            label: v => Fmt.speed(v, HxUtil.formatBytes)
-            series: [{ name: qsTr("上传"), values: app.upHistory, color: Theme.chart1 },
-                     { name: qsTr("下载"), values: app.downHistory, color: Theme.chart2 }]
+            downName: qsTr("下载")
+            upName: qsTr("上传")
         }
         Text {
             Layout.fillWidth: true

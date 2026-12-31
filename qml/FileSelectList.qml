@@ -1,7 +1,8 @@
 // FileSelectList: files of a torrent / resolver result with a switch per file, sizes and (optionally) progress.
 //   FileSelectList { files: [{ index, path, size, done, wanted }]; onToggled: (index, wanted) => ... }
 // selectable: false hides the switches (a single-file task). wantedIndices() lists the files switched on.
-// TODO(W6): switch to FileTreeSelector
+// Picking files (selectable, no progress) is an HxUi FileTreeSelector; the details pane's per-file progress keeps
+// the flat list with a switch per file.
 import QtQuick
 import QtQuick.Layouts
 import HxUi
@@ -21,11 +22,41 @@ ColumnLayout {
         files.forEach(f => { if (f.wanted !== on) list.toggled(f.index, on) })
     }
 
+    readonly property bool asTree: selectable && !showProgress
     spacing: Theme.space2
+
+    // FileTreeSelector indexes files by position; ours carry their own index.
+    function syncTree() {
+        if (!asTree) return
+        const paths = files.map(f => f.path).join("\n")
+        if (paths !== tree.lastPaths) {
+            tree.lastPaths = paths
+            tree.files = files.map(f => ({ path: f.path, size: Math.max(0, f.size) }))
+        }
+        const want = []
+        files.forEach((f, i) => { if (f.wanted) want.push(i) })
+        if (JSON.stringify(want) !== JSON.stringify(tree.checkedFiles)) tree.checkedFiles = want
+    }
+    onFilesChanged: syncTree()
+    onAsTreeChanged: syncTree()
+    Component.onCompleted: syncTree()
+
+    FileTreeSelector {
+        id: tree
+        property string lastPaths: ""
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.minimumHeight: 120
+        visible: list.asTree
+        onCheckedFilesChanged: {
+            const on = new Set(checkedFiles)
+            list.files.forEach((f, i) => { if (f.wanted !== on.has(i)) list.toggled(f.index, on.has(i)) })
+        }
+    }
 
     RowLayout {
         Layout.fillWidth: true
-        visible: list.selectable
+        visible: list.selectable && !list.asTree
         spacing: Theme.space2
         Text {
             Layout.fillWidth: true
@@ -39,6 +70,7 @@ ColumnLayout {
     }
 
     ListView {
+        visible: !list.asTree
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: Math.min(contentHeight, 36 * 3)
