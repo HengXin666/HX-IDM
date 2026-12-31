@@ -227,6 +227,8 @@ int main(int argc, char *argv[])
 
     if (!startHidden)
         ui.showOrCreateWindow();
+    if (!startHidden && !ui.isShown())
+        return 1;   // Main.qml failed to load
     if (!cli.positionalArguments().isEmpty())
         controller.add(cli.positionalArguments().join(QLatin1Char('\n')), {}, {}, {});
 
