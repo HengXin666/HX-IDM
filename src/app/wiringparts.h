@@ -43,5 +43,6 @@ private:
 QVariantMap btSettings(core::Settings &settings);             // bt/port, bt/dht -> bt::makeEngine settings
 rss::RssService::Storage rssStorage(core::Store &store);      // feeds + items in the settings table, key "rss"
 AppPluginHost demoPluginHost();
+AppUpstreams demoUpstreams();
 
 } // namespace hxidm::app

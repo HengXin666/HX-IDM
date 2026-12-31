@@ -1,5 +1,5 @@
 // AppController: everything QML asks of the app, as Q_INVOKABLEs over the TaskManager contract, plus the models
-// it reads (tasks, filtered, plugins), the global speed history for the graph, the clipboard watch and settings.
+// it reads (tasks, filtered, plugins, upstreams), the global speed history for the graph, the clipboard watch and settings.
 //   AppController app(taskManager, settings);  engine.rootContext()->setContextProperty("app", &app);
 //   QML: app.add(text, dir, queue, { maxConnections: 8 }); app.pause(ids); app.exportTxt(ids, path)
 // Ids cross into QML as numbers (qulonglong); lists of ids as arrays.
@@ -10,6 +10,7 @@
 #include "RssBridge.h"
 #include "TaskFilterModel.h"
 #include "TaskListModel.h"
+#include "UpstreamListModel.h"
 
 #include <QTimer>
 
@@ -21,6 +22,7 @@ class AppController : public QObject {
     Q_PROPERTY(QObject *filtered READ filtered CONSTANT)
     Q_PROPERTY(QObject *plugins READ plugins CONSTANT)
     Q_PROPERTY(QObject *rss READ rss CONSTANT)
+    Q_PROPERTY(QObject *upstreams READ upstreams CONSTANT)
     Q_PROPERTY(QVariantList downHistory READ downHistory NOTIFY speedSampled)
     Q_PROPERTY(QVariantList upHistory READ upHistory NOTIFY speedSampled)
     Q_PROPERTY(double downSpeed READ downSpeed NOTIFY speedSampled)
@@ -39,6 +41,8 @@ public:
     QObject *plugins() { return &plugins_; }
     PluginListModel &pluginList() { return plugins_; }
     QObject *rss() { return &rss_; }
+    QObject *upstreams() { return &upstreams_; }
+    UpstreamListModel &upstreamList() { return upstreams_; }
     void setRss(rss::RssService *service) { rss_.setService(service); }
     QVariantList downHistory() const { return downHistory_; }
     QVariantList upHistory() const { return upHistory_; }
@@ -105,6 +109,7 @@ private:
     TaskListModel model_;
     TaskFilterModel filter_;
     PluginListModel plugins_;
+    UpstreamListModel upstreams_;
     RssBridge rss_;
     QTimer sampler_;
     bool samplingAllowed_ = true;

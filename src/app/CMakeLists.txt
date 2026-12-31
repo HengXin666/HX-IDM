@@ -11,6 +11,7 @@ qt_add_library(hxidm_appmodels STATIC
     AppController.h AppController.cpp
     AppSettings.h AppSettings.cpp
     PluginListModel.h PluginListModel.cpp
+    UpstreamListModel.h UpstreamListModel.cpp
     RssBridge.h RssBridge.cpp
     SingleInstance.h SingleInstance.cpp
 )
@@ -67,6 +68,10 @@ if(HXIDM_BUILD_TESTS)
     target_link_libraries(tst_appmodels PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_models COMMAND tst_appmodels)
     set_tests_properties(app_models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(tst_upstreammodel tests/tst_upstreammodel.cpp)
+    target_link_libraries(tst_upstreammodel PRIVATE hxidm_appmodels Qt6::Test)
+    add_test(NAME app_upstream_model COMMAND tst_upstreammodel)
 
     qt_add_executable(tst_singleinstance tests/tst_singleinstance.cpp)
     target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)

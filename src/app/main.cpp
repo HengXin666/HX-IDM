@@ -189,6 +189,9 @@ int main(int argc, char *argv[])
     };
     syncPlugins();
     QObject::connect(runtime.get(), &AppRuntime::pluginsChanged, &controller, syncPlugins, Qt::QueuedConnection);
+    controller.upstreamList().setSource(runtime->upstreams());
+    QObject::connect(runtime.get(), &AppRuntime::upstreamsChanged, &controller,
+                     [&controller] { controller.upstreamList().refresh(); });
 
     if (auto *demo = qobject_cast<DemoTaskManager *>(&runtime->tasks()); demo && shooting) {
         demo->setRunning(false);           // a still world: every shot shows the same numbers
@@ -213,6 +216,9 @@ int main(int argc, char *argv[])
     QObject::connect(&ui, &UiHost::shownChanged, &controller,
                      [&controller, trayAvailable](bool shown) { controller.setSpeedShown(shown || trayAvailable); });
     TrayController tray(&controller, settings.get(), &ui);
+    // 解析插件 upstream checks: in the background only while the window exists (none in scratch runs).
+    if (!scratchRun)
+        QObject::connect(&ui, &UiHost::shownChanged, runtime.get(), &AppRuntime::setUpstreamChecksActive);
 
     if (recreating)
         return recreateCheck(ui, std::max(2, cli.value(recreateOpt).toInt()));

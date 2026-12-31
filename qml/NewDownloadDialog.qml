@@ -1,5 +1,6 @@
 // NewDownloadDialog: paste one or many links (one per line, `out=name` optional), pick the folder, queue and
-// connections, see what each line resolves to (name, size, torrent files), then add them all.
+// connections, see what each line resolves to (name, size, torrent files), then add them all. A link a parse
+// plugin takes shows that plugin's upstream state (可用 / 需登录 / ...) under the editor.
 import QtQuick
 import QtQuick.Controls.Basic as B
 import QtQuick.Layouts
@@ -20,6 +21,7 @@ Dialog {
     readonly property int lineCount: editor.text.split("\n").filter(l => l.trim() !== "" && l.trim()[0] !== "#").length
     readonly property var torrent: items.find(i => (i.files || []).length > 0)
     property var torrentFiles: []
+    property var upstream: ({})
     signal added(int count)
 
     function openWith(text) {
@@ -59,12 +61,38 @@ Dialog {
     }
     Timer { id: debounce; interval: 450; onTriggered: dlg.previewNow() }
 
+    function refreshUpstream() {
+        const before = dlg.upstream.pluginId
+        dlg.upstream = app.upstreams.statusForUrl(editor.text)
+        if (dlg.upstream.pluginId && dlg.upstream.pluginId !== before && !dlg.upstream.checked)
+            app.upstreams.checkPlugin(dlg.upstream.pluginId)
+    }
+    Connections {
+        target: app.upstreams
+        function onDataChanged() { dlg.refreshUpstream() }
+        function onModelReset() { dlg.refreshUpstream() }
+    }
+
     CodeEditor {
         id: editor
         Layout.fillWidth: true
         Layout.preferredHeight: 116
         placeholderText: "https://example.com/file.zip\nmagnet:?xt=urn:btih:…"
-        onTextChanged: debounce.restart()
+        onTextChanged: { debounce.restart(); dlg.refreshUpstream() }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !!dlg.upstream.pluginId
+        spacing: Theme.space2
+        Badge { dot: true; tone: dlg.upstream.tone || "neutral"; text: (dlg.upstream.pluginName || "") + " · " + (dlg.upstream.stateText || "") }
+        Text {
+            Layout.fillWidth: true
+            text: dlg.upstream.detail || ""
+            color: Theme.mutedForeground
+            font.pixelSize: Theme.fontCaption
+            elide: Text.ElideRight
+        }
     }
 
     RowLayout {
