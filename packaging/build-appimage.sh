@@ -110,7 +110,8 @@ deploy_wayland_integrations() { # linuxdeploy-plugin-qt leaves out xdg-shell and
 verify_appdir() {
     local f missing=0 out bad
     log "check AppDir"
-    for f in usr/bin/hxidm usr/bin/qt.conf usr/bin/plugins/libhxidm_hello_hook.so \
+    for f in usr/bin/hxidm usr/bin/qt.conf usr/bin/plugins/libhxidm_hello_hook.so usr/bin/plugins/libhxidm_quark.so \
+        usr/bin/plugins/quark/quark-unpack.py \
         usr/bin/plugins/generic-media-sniffer/manifest.json usr/bin/plugins/mirror-list/main.js \
         usr/lib/libQt6Quick.so.6 usr/lib/libQt6DBus.so.6 usr/lib/libQt6HttpServer.so.6 usr/lib/libQt6WebSockets.so.6 \
         usr/lib/libQt6WaylandClient.so.6 usr/plugins/platforms/libqoffscreen.so usr/plugins/platforms/libqxcb.so \

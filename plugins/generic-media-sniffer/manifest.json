@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "抓取网页, 找出 <video>/<source>/og:video 以及页面里的 .m3u8 / .mp4 / .mpd 等媒体地址",
   "kind": ["resolver"],
-  "matches": ["^https?://(?!.*\\.(zip|rar|7z|exe|msi|dmg|iso|apk|mp4|m3u8|mpd|mkv|webm|flv|mp3|torrent)(\\?|#|$))"],
+  "matches": ["^https?://(?!pan\\.quark\\.cn/s/)(?!.*\\.(zip|rar|7z|exe|msi|dmg|iso|apk|mp4|m3u8|mpd|mkv|webm|flv|mp3|torrent)(\\?|#|$))"],
   "priority": 0,
   "settings": {
     "type": "object",
