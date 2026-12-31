@@ -1,5 +1,6 @@
-// The one libtorrent session shared by every bt Job. Pumps alerts on a timer in the owning thread and routes
-// torrent alerts to the Job that owns the handle.
+// The one libtorrent session shared by every bt Job. libtorrent's alert notify queues a pump on the owning thread,
+// which routes torrent alerts to the Job that owns the handle; status updates are asked for on a timer only while
+// a Job transfers, so an idle session wakes the owning thread for nothing but alerts.
 #pragma once
 
 #include "BtOptions.h"
@@ -10,7 +11,9 @@
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
 
+#include <atomic>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace hxidm::bt {
 
@@ -29,6 +32,8 @@ public:
     void detach(const lt::torrent_handle &handle, bool deleteFiles);
     // Session-wide rate limits mirrored from Bandwidth::globalLimit(); 0 = the construction setting.
     void setRateLimits(qint64 down, qint64 up);
+    // A Job that moves data (metadata, download, seeding) needs status updates; the timer runs while any does.
+    void setTransferring(BtJob *job, bool on);
 
 private:
     void pump();
@@ -39,8 +44,9 @@ private:
     SessionOptions m_options;
     lt::session m_session;
     std::unordered_map<lt::torrent_handle, BtJob *> m_jobs;
-    QTimer m_pump;
-    int m_tick = 0;
+    std::unordered_set<BtJob *> m_transferring;
+    QTimer m_status;
+    std::atomic<bool> m_pumpQueued{false};
     std::pair<qint64, qint64> m_rateLimits{-1, -1};
 };
 

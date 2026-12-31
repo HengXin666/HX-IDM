@@ -16,8 +16,7 @@
 namespace hxidm::bt {
 namespace {
 
-constexpr int kPumpMs = 100;
-constexpr int kStatusEveryTicks = 2;   // state_update_alert at 5 Hz, above the 4 Hz progress() poll
+constexpr int kStatusMs = 200;   // state_update_alert at 5 Hz, above the core's 4 Hz progress() poll
 
 lt::settings_pack makeSettings(const SessionOptions &o)
 {
@@ -64,14 +63,36 @@ BtSession::BtSession(const QString &stateDir, SessionOptions options)
     if (m_options.pex)
         m_session.add_extension(&lt::create_ut_pex_plugin);
     m_session.add_extension(&lt::create_smart_ban_plugin);
-    connect(&m_pump, &QTimer::timeout, this, &BtSession::pump);
-    m_pump.start(kPumpMs);
+    m_status.setInterval(kStatusMs);
+    connect(&m_status, &QTimer::timeout, this, [this] {
+        m_session.post_torrent_updates(lt::torrent_handle::query_pieces
+                                       | lt::torrent_handle::query_accurate_download_counters);
+    });
+    // Called on a libtorrent thread when the alert queue turns non-empty; pump() drains it all, re-arming this.
+    m_session.set_alert_notify([this] {
+        if (!m_pumpQueued.exchange(true))
+            QMetaObject::invokeMethod(this, &BtSession::pump, Qt::QueuedConnection);
+    });
+    pump();
 }
 
 BtSession::~BtSession()
 {
-    m_pump.stop();
+    m_session.set_alert_notify([] {});
+    m_status.stop();
     saveState();
+}
+
+void BtSession::setTransferring(BtJob *job, bool on)
+{
+    if (on)
+        m_transferring.insert(job);
+    else
+        m_transferring.erase(job);
+    if (m_transferring.empty())
+        m_status.stop();
+    else if (!m_status.isActive())
+        m_status.start();
 }
 
 QString BtSession::statePath() const
@@ -101,16 +122,17 @@ lt::torrent_handle BtSession::add(lt::add_torrent_params params, BtJob *owner, l
 
 void BtSession::detach(const lt::torrent_handle &handle, bool deleteFiles)
 {
-    if (m_jobs.erase(handle) == 0)
+    const auto it = m_jobs.find(handle);
+    if (it == m_jobs.end())
         return;
+    setTransferring(it->second, false);
+    m_jobs.erase(it);
     m_session.remove_torrent(handle, deleteFiles ? lt::session::delete_files : lt::remove_flags_t{});
 }
 
 void BtSession::pump()
 {
-    if (++m_tick % kStatusEveryTicks == 0)
-        m_session.post_torrent_updates(lt::torrent_handle::query_pieces | lt::torrent_handle::query_accurate_download_counters);
-
+    m_pumpQueued = false;
     std::vector<lt::alert *> alerts;
     m_session.pop_alerts(&alerts);
     for (lt::alert *a : alerts) {

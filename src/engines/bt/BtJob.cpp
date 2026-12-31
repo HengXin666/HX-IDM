@@ -74,6 +74,7 @@ BtJob::BtJob(std::shared_ptr<BtSession> session, JobContext ctx)
 
 BtJob::~BtJob()
 {
+    m_session->setTransferring(this, false);
     if (m_reply)
         m_reply->abort();
     if (m_handle.is_valid())
@@ -351,6 +352,7 @@ void BtJob::requestResume() const
 void BtJob::enterPhase(Phase p, bool announce)
 {
     m_phase = p;
+    m_session->setTransferring(this, p == Phase::Resolving || p == Phase::Downloading || p == Phase::Seeding);
     if (announce)
         if (const auto s = announced(p))
             emit stateChanged(*s);
