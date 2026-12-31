@@ -110,14 +110,19 @@ jobs:
           echo "${out}"
           case "${out}" in *"${VERSION}"*) ;; *) echo "::error::--version did not print ${VERSION}"; exit 1 ;; esac
           desktop-file-validate packaging/hx-idm.desktop
+          # the build tree's plugin dir is baked in as a dev fallback; only usr/bin/plugins may be found
+          rm -rf build/appimage/qt/plugins-dist
           "${app}" --recreate-check 2
-          # resident start: still running after 8 s (timeout's 124), with its plugins found
+          # resident start: still running after 8 s (timeout's 124), every bundled plugin loaded
           set +e
           dbus-run-session -- timeout 8 "${app}" --start-hidden > resident.log 2>&1
           rc=$?
           set -e
           cat resident.log
           [ "${rc}" -eq 124 ] || { echo "::error::--start-hidden exited with ${rc}"; exit 1; }
+          if grep -E 'hxidm\.plugin: plugin .* failed' resident.log; then
+            echo "::error::a bundled plugin failed to load"; exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
