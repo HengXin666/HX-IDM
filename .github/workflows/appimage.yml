@@ -50,27 +50,26 @@ jobs:
           else RELEASE="${VERSION}-r$(git rev-list --count HEAD)-g$(git rev-parse --short=7 HEAD)"; fi
           echo "RELEASE=${RELEASE}" >> "${GITHUB_ENV}"
 
-      # CMakeLists.txt pins HX-UI-Qt v0.16.0, which exists only once HengXin666/HX-UI-Qt#39 is merged and tagged
-      - name: HX-UI-Qt ref
+      # CMakeLists.txt pins HX-UI-Qt v0.16.0 for the download components of HengXin666/HX-UI-Qt#39 (SpeedGraph,
+      # SegmentMap...). Upstream's v0.16.0 tag is another release without them, so the default takes that tag only if it
+      # has them, else the PR branch
+      - name: HX-UI-Qt checkout
         env:
           WANT: ${{ inputs.hxui_ref }}
         run: |
-          ref="${WANT}"
-          if [ -z "${ref}" ]; then
-            if git ls-remote --exit-code --tags https://github.com/HengXin666/HX-UI-Qt.git refs/tags/v0.16.0 >/dev/null; then
-              ref=v0.16.0
-            else
-              ref=feat/download-components
+          url=https://github.com/HengXin666/HX-UI-Qt.git
+          if [ -n "${WANT}" ]; then candidates="${WANT}"; else candidates="v0.16.0 feat/download-components"; fi
+          for ref in ${candidates}; do
+            rm -rf _hxui
+            git clone -q --depth 1 --branch "${ref}" "${url}" _hxui || continue
+            if [ -n "${WANT}" ] || [ -f _hxui/src/qml/SpeedGraph.qml ]; then
+              echo "HXUI_REF=${ref} ($(git -C _hxui rev-parse --short HEAD))" | tee -a "${GITHUB_ENV}"
+              echo "HX-UI-Qt: ${ref} $(git -C _hxui rev-parse --short HEAD)" >> "${GITHUB_STEP_SUMMARY}"
+              exit 0
             fi
-          fi
-          echo "HXUI_REF=${ref}" >> "${GITHUB_ENV}"
-          echo "HX-UI-Qt ref: ${ref}" >> "${GITHUB_STEP_SUMMARY}"
-
-      - uses: actions/checkout@v4
-        with:
-          repository: HengXin666/HX-UI-Qt
-          ref: ${{ env.HXUI_REF }}
-          path: _hxui
+            echo "${ref} has no download components (src/qml/SpeedGraph.qml)"
+          done
+          echo "::error::no usable HX-UI-Qt ref among: ${candidates}"; exit 1
 
       - name: System packages (build tools, libtorrent / curl / OpenSSL, xcb / wayland runtime libs)
         run: |
@@ -115,12 +114,6 @@ jobs:
           "${app}" --recreate-check 2 2>&1 | tee recreate.log
           if grep -E 'failed to load component|is not a type|unavailable' recreate.log; then
             echo "::error::the UI did not load from the AppImage"
-            echo "--- build tree binary, same check:"
-            (env -u APPIMAGE_EXTRACT_AND_RUN LD_LIBRARY_PATH="${QT_ROOT_DIR}/lib" QT_PLUGIN_PATH="${QT_ROOT_DIR}/plugins" \
-              QML_IMPORT_TRACE=1 build/appimage/qt/src/app/hxidm --recreate-check 2 2>&1 | grep -vE '^QQmlImport' | tail -20) || true
-            echo "--- AppImage import trace:"
-            (QML_IMPORT_TRACE=1 "${app}" --recreate-check 2 2>&1 | grep -iE 'hxui|speedgraph|qmldir' | head -60) || true
-            strings build/appimage/qt/src/app/hxidm | grep -c SpeedGraph || true
             exit 1
           fi
           # resident start: still running after 8 s (timeout's 124), every bundled plugin loaded
