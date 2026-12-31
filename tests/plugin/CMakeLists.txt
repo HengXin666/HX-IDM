@@ -1,0 +1,8 @@
+qt_add_executable(tst_pluginhost tst_pluginhost.cpp testhttpserver.h testregistry.h testdata.h)
+target_link_libraries(tst_pluginhost PRIVATE hxidm_plugin Qt6::Test Qt6::Network)
+target_compile_definitions(tst_pluginhost PRIVATE
+    HXIDM_SOURCE_PLUGINS="${PROJECT_SOURCE_DIR}/plugins"
+    HXIDM_BUILT_PLUGINS="${HXIDM_PLUGIN_OUTPUT_DIR}")
+add_dependencies(tst_pluginhost hxidm_hello_hook hxidm_js_plugins)
+add_test(NAME plugin.host COMMAND tst_pluginhost)
+set_tests_properties(plugin.host PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
