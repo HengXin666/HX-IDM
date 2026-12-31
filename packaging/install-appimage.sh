@@ -2,7 +2,7 @@
 # Installs a HX-IDM AppImage (built by CI, never here) for the current user. Idempotent; each file is written beside
 # its target and renamed over it, so a crash never leaves a half-written one.
 #   ~/Apps/HX-IDM.AppImage                                     the AppImage
-#   ~/.local/share/icons/hicolor/scalable/apps/hx-idm.svg      icon (256x256 PNG too when the AppImage has one)
+#   ~/.local/share/icons/hicolor/scalable/apps/hx-idm.svg      icon (and every NxN PNG the AppImage carries)
 #   ~/.local/share/applications/hx-idm.desktop                 desktop entry, Exec= the AppImage, magnet / .torrent
 #   ~/.config/systemd/user/hx-idm.service                      resident unit (--start-hidden), enabled, not started
 # Usage: packaging/install-appimage.sh [--start] [--default-handler] [HX-IDM-<ver>-x86_64.AppImage]
@@ -77,9 +77,11 @@ log "icons -> ${ICONS}"
 icon="${ext}/icons/hicolor/scalable/apps/hx-idm.svg"
 [[ -f "${icon}" ]] || icon="${HERE}/hx-idm.svg"
 put "${icon}" "${ICONS}/scalable/apps/hx-idm.svg" 0644
-if [[ -f "${ext}/icons/hicolor/256x256/apps/hx-idm.png" ]]; then
-    put "${ext}/icons/hicolor/256x256/apps/hx-idm.png" "${ICONS}/256x256/apps/hx-idm.png" 0644
-fi
+for png in "${ext}"/icons/hicolor/*/apps/hx-idm.png; do
+    [[ -f "${png}" ]] || continue
+    size="$(basename -- "$(dirname -- "$(dirname -- "${png}")")")"
+    put "${png}" "${ICONS}/${size}/apps/hx-idm.png" 0644
+done
 
 # A new entry for magnet / .torrent would silently win over a system-wide handler that is only the default by
 # preference (nothing in mimeapps.list); without --default-handler that handler is written down first, so it stays

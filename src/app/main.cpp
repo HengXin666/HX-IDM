@@ -24,6 +24,7 @@
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QIcon>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
@@ -135,6 +136,11 @@ int main(int argc, char *argv[])
 
     QApplication app(argc, argv);
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("hx-idm"));   // Wayland maps the window to hx-idm.desktop's icon
+    QIcon appIcon;
+    for (int size : {16, 22, 24, 32, 48, 64, 128, 256, 512})
+        appIcon.addFile(QStringLiteral(":/icons/hx-idm-%1.png").arg(size), QSize(size, size));
+    QApplication::setWindowIcon(appIcon);
 
     QCommandLineParser cli;
     cli.addHelpOption();

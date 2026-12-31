@@ -68,6 +68,16 @@ stage_app() {
     sed -E 's|^Exec=.*|Exec=hxidm %U|; s|^TryExec=.*|TryExec=hxidm|' "${HERE}/hx-idm.desktop" \
         > "${APPDIR}/usr/share/applications/hx-idm.desktop"
     install -m 0644 "${HERE}/hx-idm.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/hx-idm.svg"
+    stage_png_icons
+}
+
+# hand-made PNGs per size (the small ones are tighter crops of the mascot, not scaled-down copies)
+stage_png_icons() {
+    local png n
+    for png in "${HERE}"/icons/hx-idm-*.png; do
+        n="$(basename -- "${png}" .png)"; n="${n#hx-idm-}"
+        install -D -m 0644 "${png}" "${APPDIR}/usr/share/icons/hicolor/${n}x${n}/apps/hx-idm.png"
+    done
 }
 
 # linuxdeploy-plugin-qt deploys every SQL driver and fails on those whose client library is absent (mimer, oci...);
@@ -183,12 +193,9 @@ main() {
     # HX-IDM's C++ plugins live in usr/bin/plugins: resolve Qt from usr/lib
     find "${APPDIR}/usr/bin/plugins" -maxdepth 1 -name '*.so' -exec patchelf --set-rpath '$ORIGIN/../../lib' {} +
     deploy_wayland_integrations "${plugdir}" "${qt_libs}"
-    if command -v rsvg-convert >/dev/null; then
-        mkdir -p "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
-        rsvg-convert -w 256 -h 256 "${HERE}/hx-idm.svg" -o "${APPDIR}/usr/share/icons/hicolor/256x256/apps/hx-idm.png"
-        rm -f "${APPDIR}/.DirIcon"
-        cp "${APPDIR}/usr/share/icons/hicolor/256x256/apps/hx-idm.png" "${APPDIR}/.DirIcon"
-    fi
+    stage_png_icons
+    rm -f "${APPDIR}/.DirIcon"
+    cp "${APPDIR}/usr/share/icons/hicolor/256x256/apps/hx-idm.png" "${APPDIR}/.DirIcon"
     echo "hx-idm ${VERSION} $(git -C "${ROOT}" describe --always --dirty 2>/dev/null || echo unknown)" \
         > "${APPDIR}/usr/share/hx-idm-bundle.txt"
     verify_appdir

@@ -53,6 +53,12 @@ qt_add_qml_module(hxidm
     VERSION 1.0
     QML_FILES ${_qml_files}
 )
+# The window icon: the hand-made PNGs per size from packaging/icons (small sizes are tighter crops).
+set(_icon_files)
+foreach(size 16 22 24 32 48 64 128 256 512)
+    list(APPEND _icon_files ${CMAKE_SOURCE_DIR}/packaging/icons/hx-idm-${size}.png)
+endforeach()
+qt_add_resources(hxidm "hxidm_icons" PREFIX "/icons" BASE ${CMAKE_SOURCE_DIR}/packaging/icons FILES ${_icon_files})
 target_link_libraries(hxidm PRIVATE hxidm_wiring hxidm_filepicker Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
 hxui_link(hxidm)
 
