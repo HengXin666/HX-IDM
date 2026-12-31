@@ -1,3 +1,6 @@
 {
-  "menuSend": { "message": "用 HX-IDM 下载" }
+  "extName": { "message": "HX-IDM" },
+  "extDescription": { "message": "把浏览器下载、链接、磁力链接和嗅探到的媒体交给 HX-IDM。" },
+  "menuSend": { "message": "用 HX-IDM 下载" },
+  "menuAll": { "message": "用 HX-IDM 下载全部链接" }
 }
