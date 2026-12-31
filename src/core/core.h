@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Cron.h"
+#include "QuitOnSignal.h"
 #include "RegistryImpl.h"
 #include "SeriesGrouping.h"
 #include "Settings.h"

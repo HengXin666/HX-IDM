@@ -20,6 +20,7 @@ constexpr qint64 kReadyAt = 200;
 int runChild(const QString &dataDir, int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    quitOnTerminationSignals();
     TestEngine engine;
     engine.stats.chunk = 1;
     TaskManagerImpl tasks(TaskManagerOptions{.dataDir = dataDir, .pollInterval = 20ms, .resumeSaveInterval = 1h});

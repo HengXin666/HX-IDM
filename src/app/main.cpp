@@ -9,7 +9,8 @@
 //                                         without --demo the real core runs on a scratch data dir)
 //   hxidm --native-messaging             browser native messaging host (also Chrome / Firefox launch args):
 //                                         forwards to the running app's REST API (api/port, api/token)
-// Exits 78 without touching anything when the task database is newer than this build or cannot be opened.
+// SIGTERM / SIGINT / SIGHUP pause the downloads, save their resume data and exit 0. Exit 78 without touching anything
+// when the task database is newer than this build or cannot be opened.
 #include "AppController.h"
 #include "DemoTaskManager.h"
 #include "Screenshooter.h"
@@ -19,6 +20,7 @@
 #include "wiring.h"
 
 #include <HxUi/HxUi.h>
+#include <core/QuitOnSignal.h>
 #include <nativehost.h>
 
 #include <QApplication>
@@ -152,6 +154,7 @@ int main(int argc, char *argv[])
 
     QApplication app(argc, argv);
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    hxidm::core::quitOnTerminationSignals();
 
     QCommandLineParser cli;
     cli.addHelpOption();
