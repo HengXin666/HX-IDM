@@ -90,11 +90,6 @@ jobs:
           modules: qthttpserver qtwebsockets
           cache: true
 
-      # linuxdeploy-plugin-qt deploys every SQL driver and fails on those whose client library is absent; HX-IDM
-      # uses SQLite only
-      - name: Keep only the SQLite SQL driver
-        run: find "${QT_ROOT_DIR}/plugins/sqldrivers" -name 'libqsql*.so' ! -name libqsqlite.so -print -delete
-
       - name: Build AppImage
         env:
           HXIDM_EXPECT_VERSION: ${{ env.VERSION }}

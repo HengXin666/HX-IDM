@@ -70,6 +70,18 @@ stage_app() {
     install -m 0644 "${HERE}/hx-idm.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/hx-idm.svg"
 }
 
+# linuxdeploy-plugin-qt deploys every SQL driver and fails on those whose client library is absent (mimer, oci...);
+# HX-IDM uses SQLite only, so the others are moved aside while it runs (CMake's find_package needs them in place)
+hide_sql_drivers() {
+    local dir="$1/sqldrivers" stash="${BUILD_DIR}/sqldrivers-hidden" f
+    [[ -d "${dir}" ]] || return 0
+    mkdir -p "${stash}"
+    for f in "${dir}"/libqsql*.so; do
+        [[ -e "${f}" && "$(basename -- "${f}")" != libqsqlite.so ]] && mv -f "${f}" "${stash}/"
+    done
+    trap 'mv -f "'"${stash}"'"/*.so "'"${dir}"'"/ 2>/dev/null || true' EXIT
+}
+
 deploy_wayland_integrations() { # linuxdeploy-plugin-qt leaves out xdg-shell and the EGL client integration
     local plugdir="$1" qtlibs="$2" dir lib
     for dir in wayland-shell-integration wayland-graphics-integration-client wayland-decoration-client; do
@@ -140,6 +152,7 @@ main() {
         ${FETCHCONTENT_SOURCE_DIR_HXUIQT:+-DFETCHCONTENT_SOURCE_DIR_HXUIQT="${FETCHCONTENT_SOURCE_DIR_HXUIQT}"}
     cmake --build "${build}"
     stage_app "${build}"
+    hide_sql_drivers "${plugdir}"
 
     log "linuxdeploy (Qt plugins, QML from qml/ and HX-UI-Qt, libtorrent / curl / OpenSSL)"
     local platforms="" hxui_qml p
