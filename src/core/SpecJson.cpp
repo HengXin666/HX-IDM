@@ -110,7 +110,7 @@ QueueConfig queueFromJson(const QJsonObject &o)
 std::optional<TaskState> taskStateFromString(const QString &s)
 {
     for (int i = 0; i <= int(TaskState::Failed); ++i) {
-        if (hxidm::toString(TaskState(i)) == s)
+        if (hxidm::stateName(TaskState(i)) == s)
             return TaskState(i);
     }
     return std::nullopt;

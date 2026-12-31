@@ -17,14 +17,6 @@ constexpr std::array kStates{
 QString isoOrEmpty(const QDateTime &d) { return d.isValid() ? d.toUTC().toString(Qt::ISODate) : QString(); }
 } // namespace
 
-QString stateName(TaskState s)
-{
-    for (const auto &[state, name] : kStates)
-        if (state == s)
-            return QString::fromLatin1(name);
-    return {};
-}
-
 std::optional<TaskState> parseStateName(const QString &name)
 {
     for (const auto &[state, n] : kStates)
@@ -116,7 +108,7 @@ QJsonObject taskJson(const TaskSnapshot &t)
         {"name", t.displayName},
         {"url", t.spec.source},
         {"mirrors", QJsonArray::fromStringList(t.spec.mirrors)},
-        {"state", stateName(t.state)},
+        {"state", hxidm::stateName(t.state)},
         {"engine", t.engine},
         {"queue", t.spec.queue},
         {"saveDir", t.spec.saveDir},

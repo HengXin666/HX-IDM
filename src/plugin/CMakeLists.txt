@@ -10,5 +10,4 @@ qt_add_library(hxidm_plugin STATIC
     jsplugin.h jsplugin.cpp
 )
 target_include_directories(hxidm_plugin PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-# hxidm_core only for hxidm::toString(TaskState), declared in the contract and defined there.
-target_link_libraries(hxidm_plugin PUBLIC hxidm::contract hxidm_core Qt6::Qml Qt6::Network)
+target_link_libraries(hxidm_plugin PUBLIC hxidm::contract Qt6::Qml Qt6::Network)

@@ -131,7 +131,7 @@ QJsonObject eventToJson(const TaskEvent &e)
          QJsonObject{
              {QStringLiteral("id"), double(t.id.value)},
              {QStringLiteral("name"), t.displayName},
-             {QStringLiteral("state"), toString(t.state)},
+             {QStringLiteral("state"), stateName(t.state)},
              {QStringLiteral("engine"), t.engine},
              {QStringLiteral("spec"), specToJson(t.spec)},
              {QStringLiteral("total"), double(t.progress.total)},

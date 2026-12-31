@@ -70,7 +70,7 @@ void TstStore::taskRoundTrip()
     QCOMPARE(s.spec.headers.value("Referer"), QStringLiteral("https://example.com/"));
     QCOMPARE(s.spec.mirrors.size(), 1);
     QCOMPARE(s.spec.options.value("maxConnections").toInt(), 8);
-    QCOMPARE(hxidm::toString(s.state), hxidm::toString(TaskState::Paused));
+    QCOMPARE(hxidm::stateName(s.state), hxidm::stateName(TaskState::Paused));
     QCOMPARE(s.engine, QStringLiteral("http"));
     QCOMPARE(s.files.size(), 1);
     QCOMPARE(s.files[0].path, QStringLiteral("dir/x.bin"));

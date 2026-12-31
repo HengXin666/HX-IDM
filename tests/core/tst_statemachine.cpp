@@ -51,7 +51,7 @@ void TstStateMachine::everyPairMatchesSpec()
             const auto got = lookupTransition(S(s), E(e));
             const auto want = expected(S(s), E(e));
             if (got != want) {
-                QFAIL(qPrintable(QStringLiteral("%1 -- %2").arg(hxidm::toString(S(s)), toString(E(e)))));
+                QFAIL(qPrintable(QStringLiteral("%1 -- %2").arg(hxidm::stateName(S(s)), toString(E(e)))));
             }
             legal += got.has_value();
         }

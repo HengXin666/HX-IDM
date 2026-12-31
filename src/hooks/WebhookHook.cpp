@@ -100,7 +100,7 @@ QByteArray webhookBody(const TaskEvent &event)
         files.append(QJsonObject{{"path", f.path}, {"size", f.size}, {"done", f.done}, {"wanted", f.wanted}});
     QJsonObject task{{"id", QString::number(t.id.value)},
                      {"name", t.displayName},
-                     {"state", toString(t.state)},
+                     {"state", stateName(t.state)},
                      {"source", t.spec.source},
                      {"saveDir", t.spec.saveDir},
                      {"fileName", t.spec.fileName},

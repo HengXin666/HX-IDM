@@ -1,5 +1,4 @@
 qt_add_library(hxidm_core STATIC
-    types.cpp
     core.h core.cpp
     Log.h Log.cpp
     TaskStateMachine.h TaskStateMachine.cpp

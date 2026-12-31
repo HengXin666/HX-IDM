@@ -134,7 +134,7 @@ bool Store::saveTask(const TaskRecord &r)
         " files, error, total, done, stage, retries) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
     q.addBindValue(qint64(s.id.value));
     q.addBindValue(compact(toJson(s.spec)));
-    q.addBindValue(hxidm::toString(s.state));
+    q.addBindValue(hxidm::stateName(s.state));
     q.addBindValue(s.displayName);
     q.addBindValue(s.engine);
     q.addBindValue(msOf(s.createdAt));

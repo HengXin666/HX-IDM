@@ -81,7 +81,7 @@ std::optional<TaskState> transition(TaskId id, TaskState from, StateEvent event)
 {
     auto to = lookupTransition(from, event);
     if (!to) {
-        qCWarning(lcCore).noquote() << "task" << id.value << "rejected transition" << hxidm::toString(from)
+        qCWarning(lcCore).noquote() << "task" << id.value << "rejected transition" << hxidm::stateName(from)
                                     << "--" << toString(event);
     }
     return to;

@@ -55,8 +55,8 @@ private:
 };
 
 // QCOMPARE on TaskState itself trips over ADL on hxidm::toString (returns QString); compare names.
-#define STATE(m, id) hxidm::toString((m)->task(id) ? (m)->task(id)->state : TaskState::Failed)
-#define S(x) hxidm::toString(TaskState::x)
+#define STATE(m, id) hxidm::stateName((m)->task(id) ? (m)->task(id)->state : TaskState::Failed)
+#define S(x) hxidm::stateName(TaskState::x)
 
 void TstTaskManager::init()
 {

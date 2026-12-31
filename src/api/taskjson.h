@@ -9,7 +9,6 @@
 
 namespace hxidm::api {
 
-QString stateName(TaskState s);
 std::optional<TaskState> parseStateName(const QString &name);
 QString errorKindName(TaskError::Kind k);
 
