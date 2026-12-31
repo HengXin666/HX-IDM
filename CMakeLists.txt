@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.24)
+project(HX-IDM VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml Network Sql Concurrent Test)
+qt_standard_project_setup(REQUIRES 6.8)
+
+option(HXIDM_BUILD_APP "Build the QML app (needs HX-UI-Qt)" ON)
+option(HXIDM_BUILD_TESTS "Build tests" ON)
+
+# Contract headers: the only thing modules share.
+add_library(hxidm_contract INTERFACE)
+add_library(hxidm::contract ALIAS hxidm_contract)
+target_include_directories(hxidm_contract INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(hxidm_contract INTERFACE Qt6::Core Qt6::Concurrent)
+# Q_OBJECT classes in contract headers need moc once.
+add_library(hxidm_contract_moc STATIC include/hxidm/engine.h include/hxidm/services.h)
+target_link_libraries(hxidm_contract_moc PUBLIC hxidm_contract)
+target_link_libraries(hxidm_contract INTERFACE hxidm_contract_moc)
+
+if(HXIDM_BUILD_TESTS)
+    enable_testing()
+endif()
+
+# Each module owns its directory and CMakeLists.txt (docs/ARCHITECTURE.md §9).
+foreach(dir src/core src/engines/http src/engines/bt src/engines/media src/plugin src/rss src/hooks src/api plugins cli)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/CMakeLists.txt)
+        add_subdirectory(${dir})
+    endif()
+endforeach()
+
+if(HXIDM_BUILD_APP AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/CMakeLists.txt)
+    include(FetchContent)
+    FetchContent_Declare(HxUiQt
+        GIT_REPOSITORY https://github.com/HengXin666/HX-UI-Qt.git
+        GIT_TAG        v0.15.0
+        GIT_SHALLOW    TRUE)
+    FetchContent_MakeAvailable(HxUiQt)
+    add_subdirectory(src/app)
+endif()
+
+if(HXIDM_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
+    add_subdirectory(tests)
+endif()
