@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # packaging/install-appimage.sh against fake AppImages and a fake systemctl, in a scratch HOME:
-# upgrade keeps the previous AppImage, a build that fails the health gate is rolled back with the database it found,
-# a build that fails its self-test never replaces anything, --rollback puts the previous one back, and data written
-# across upgrade -> downgrade -> upgrade is all still there.
+# upgrade keeps the previous AppImage, a build that fails its self-test never replaces anything, a build that fails
+# the health gate is rolled back with the database it found, --rollback swaps the previous one back (twice: forward
+# again), and data written across upgrade -> downgrade -> upgrade is all still there.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -105,14 +105,22 @@ check "v3 rolled back to v2" [ "$(version_of "${DEST}")" = "HX-IDM v2" ]
 check "v2 running again" running
 check "database is the one v3 found" bash -c '[ "$(head -n "$(wc -l <<< "$1")" "$0")" = "$1" ] && ! grep -q "v3" "$0"' \
     "${DB}" "${before_bad}"
-check "v3's database kept aside" bash -c 'grep -lq "start v3" "$0"/backups/*/hxidm.sqlite* 2>/dev/null || \
-    grep -rlq "start v3" "$0"/backups' "${XDG_DATA_HOME}/HX/HX-IDM"
+check "v3's database kept aside" grep -rqx "start v3" "${XDG_DATA_HOME}/HX/HX-IDM/backups"
 
-install --rollback
-check "--rollback puts v1 back" [ "$(version_of "${DEST}")" = "HX-IDM v1" ]
+check "a rolled back install leaves no previous" [ ! -e "${DEST}.old" ]
+
 install --start "$(fake_app v5 good)"
+check "v5 keeps v2 as previous" [ "$(version_of "${DEST}.old")" = "HX-IDM v2" ]
+install --rollback
+check "--rollback puts v2 back" [ "$(version_of "${DEST}")" = "HX-IDM v2" ]
+check "--rollback restarts it" bash -c 'tail -n1 "$0" | grep -qx "start v2"' "${DB}"
+install --rollback
+check "a second --rollback is v5 again" [ "$(version_of "${DEST}")" = "HX-IDM v5" ]
 check "upgrade -> downgrade -> upgrade keeps every write" bash -c \
-    'for v in v1 v2; do grep -qx "start $v" "$0" || exit 1; done; tail -n1 "$0" | grep -qx "start v5"' "${DB}"
+    'for l in "start v1" "saved v1" "start v2" "saved v2" "start v5" "saved v5"; do grep -qx "$l" "$0" || exit 1; done
+     tail -n1 "$0" | grep -qx "start v5"' "${DB}"
+
+check "newest 3 database copies kept" [ "$(ls -1d "${XDG_DATA_HOME}"/HX/HX-IDM/backups/pre-install-* | wc -l)" -le 3 ]
 
 systemctl --user stop hx-idm.service
 ((fails == 0)) || { echo "--- last install log"; cat "${T}/install.log"; exit 1; }
