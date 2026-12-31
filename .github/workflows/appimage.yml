@@ -112,7 +112,17 @@ jobs:
           desktop-file-validate packaging/hx-idm.desktop
           # the build tree's plugin dir is baked in as a dev fallback; only usr/bin/plugins may be found
           rm -rf build/appimage/qt/plugins-dist
-          "${app}" --recreate-check 2
+          "${app}" --recreate-check 2 2>&1 | tee recreate.log
+          if grep -E 'failed to load component|is not a type|unavailable' recreate.log; then
+            echo "::error::the UI did not load from the AppImage"
+            echo "--- build tree binary, same check:"
+            (env -u APPIMAGE_EXTRACT_AND_RUN LD_LIBRARY_PATH="${QT_ROOT_DIR}/lib" QT_PLUGIN_PATH="${QT_ROOT_DIR}/plugins" \
+              QML_IMPORT_TRACE=1 build/appimage/qt/src/app/hxidm --recreate-check 2 2>&1 | grep -vE '^QQmlImport' | tail -20) || true
+            echo "--- AppImage import trace:"
+            (QML_IMPORT_TRACE=1 "${app}" --recreate-check 2 2>&1 | grep -iE 'hxui|speedgraph|qmldir' | head -60) || true
+            strings build/appimage/qt/src/app/hxidm | grep -c SpeedGraph || true
+            exit 1
+          fi
           # resident start: still running after 8 s (timeout's 124), every bundled plugin loaded
           set +e
           dbus-run-session -- timeout 8 "${app}" --start-hidden > resident.log 2>&1
