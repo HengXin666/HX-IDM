@@ -105,6 +105,24 @@ std::optional<QDateTime> CronExpr::previousFire(const QDateTime &t, int maxDays)
     return std::nullopt;
 }
 
+std::optional<QDateTime> CronExpr::nextFire(const QDateTime &t, int maxDays) const
+{
+    QDateTime c = floorMinute(t).addSecs(60);
+    const QDateTime limit = c.addDays(maxDays);
+    while (c <= limit) {
+        if (!dayMatches(c.date())) {
+            c = QDateTime(c.date().addDays(1), QTime(0, 0), c.timeZone());
+        } else if (!m_hour[size_t(c.time().hour())]) {
+            c = QDateTime(c.date(), QTime(c.time().hour(), 0), c.timeZone()).addSecs(3600);
+        } else if (!m_minute[size_t(c.time().minute())]) {
+            c = c.addSecs(60);
+        } else {
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
 namespace {
 std::optional<CronExpr> parseOrWarn(const QString &queue, const QString &text)
 {
@@ -130,6 +148,17 @@ void QueueWindow::configure(const QueueConfig &q, const QDateTime &now)
     } else {
         m_open = false;
     }
+}
+
+std::optional<QDateTime> QueueWindow::nextFire(const QDateTime &now) const
+{
+    if (!m_start)
+        return std::nullopt;
+    auto next = m_start->nextFire(now);
+    if (m_stop)
+        if (const auto e = m_stop->nextFire(now); e && (!next || *e < *next))
+            next = e;
+    return next;
 }
 
 bool QueueWindow::update(const QDateTime &previousTick, const QDateTime &now, bool hasWork)

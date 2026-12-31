@@ -13,6 +13,7 @@ private slots:
     void matches_data();
     void matches();
     void previousFire();
+    void nextFire();
     void windowStartStop();
     void windowStartOnlyDrains();
     void windowAlwaysOpen();
@@ -80,6 +81,20 @@ void TstSchedule::previousFire()
     const auto yearly = CronExpr::parse("30 4 1 3 *");
     QCOMPARE(*yearly->previousFire(at("2027-01-04 00:00")), at("2026-03-01 04:30"));
     QVERIFY(!CronExpr::parse("0 0 31 2 *")->previousFire(at("2027-01-04 00:00")));
+}
+
+void TstSchedule::nextFire()
+{
+    const auto daily = CronExpr::parse("0 2 * * *");
+    QCOMPARE(*daily->nextFire(at("2027-01-04 01:59")), at("2027-01-04 02:00"));
+    QCOMPARE(*daily->nextFire(QDateTime(QDate(2027, 1, 4), QTime(2, 0, 42))), at("2027-01-05 02:00"));
+    QCOMPARE(*CronExpr::parse("*/15 9-17 * * 1-5")->nextFire(at("2027-01-08 17:50")), at("2027-01-11 09:00"));
+    QCOMPARE(*CronExpr::parse("30 4 1 3 *")->nextFire(at("2027-01-04 00:00")), at("2027-03-01 04:30"));
+    QVERIFY(!CronExpr::parse("0 0 31 2 *")->nextFire(at("2027-01-04 00:00")));
+    QueueWindow w;
+    w.configure({"q", 1, 0, "0 2 * * *", "0 7 * * *"}, at("2027-01-04 03:00"));
+    QCOMPARE(*w.nextFire(at("2027-01-04 03:00")), at("2027-01-04 07:00"));
+    QVERIFY(!QueueWindow().nextFire(at("2027-01-04 03:00")));
 }
 
 void TstSchedule::windowStartStop()

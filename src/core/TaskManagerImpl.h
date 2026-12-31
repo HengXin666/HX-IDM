@@ -19,9 +19,9 @@ namespace hxidm::core {
 struct TaskManagerOptions {
     QString dataDir;                                      // hxidm.sqlite lives here
     std::function<QDateTime()> clock;                     // wall clock for schedules and retries
-    std::chrono::milliseconds pollInterval{250};          // progress poll and taskChanged coalescing
-    std::chrono::milliseconds resumeSaveInterval{2000};
-    std::chrono::milliseconds scheduleInterval{1000};
+    std::chrono::milliseconds pollInterval{250};          // progress poll and taskChanged coalescing, while a job runs
+    std::chrono::milliseconds resumeSaveInterval{2000};   // while a job runs
+    std::chrono::milliseconds scheduleMaxWait{3'600'000}; // longest one-shot sleep to the next retry / cron fire
     std::chrono::milliseconds retryBase{2000};            // delay = base * 2^attempt
     int maxRetries = 5;
 };
@@ -56,8 +56,11 @@ public:
     Settings &settings() { return m_settings; }
     bool isStoreOpen() const { return m_store.isOpen(); }
 
-    // One scheduler step: due retries, queue windows, slot filling. Runs on a timer; public for tests.
+    // One scheduler step: due retries, queue windows, slot filling. Runs on demand and on a one-shot timer at the
+    // next retry or cron fire; public for tests.
     void tick();
+    // When the next timed tick is due (nullopt: nothing timed is pending). Idle with no retry and no cron = none.
+    std::optional<QDateTime> nextDue() const;
 
 private:
     struct JobDeleter {
@@ -89,6 +92,9 @@ private:
     void fillQueue(Queue &q, bool open);
     void requeueActive(Task &t);
     void pollProgress();
+    void armPoll();
+    void armSchedule();
+    bool hasRunningJob() const;
     void saveResumeBlobs();
     void restore();
     QDateTime now() const;
@@ -120,9 +126,9 @@ private:
     QDateTime m_lastTick;
     bool m_tickPending = false;
     bool m_inTick = false;
-    QTimer m_pollTimer;
-    QTimer m_resumeTimer;
-    QTimer m_scheduleTimer;
+    QTimer m_pollTimer{this};       // children, so tests can check that none runs while idle
+    QTimer m_resumeTimer{this};
+    QTimer m_scheduleTimer{this};
 };
 
 } // namespace hxidm::core

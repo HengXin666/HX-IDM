@@ -62,6 +62,53 @@ void TaskManagerImpl::tick()
     }
     m_lastTick = current;
     m_inTick = false;
+    armSchedule();
+}
+
+bool TaskManagerImpl::hasRunningJob() const
+{
+    for (const auto &[id, t] : m_tasks) {
+        const TaskState s = t->rec.snapshot.state;
+        if (t->job && (holdsSlot(s) || s == TaskState::Seeding))
+            return true;
+    }
+    return false;
+}
+
+// The poll coalesces taskChanged, so a dirty task arms it once; a running job keeps it (and resume saves) going.
+void TaskManagerImpl::armPoll()
+{
+    if (!m_pollTimer.isActive())
+        m_pollTimer.start();
+}
+
+std::optional<QDateTime> TaskManagerImpl::nextDue() const
+{
+    std::optional<QDateTime> next;
+    auto consider = [&next](const std::optional<QDateTime> &t) {
+        if (t && (!next || *t < *next))
+            next = t;
+    };
+    for (const auto &[id, t] : m_tasks) {
+        if (t->snap().state == TaskState::Failed)
+            consider(t->retryAt);
+    }
+    const QDateTime current = now();
+    for (const auto &[name, q] : m_queues)
+        consider(q.window.nextFire(current));
+    return next;
+}
+
+void TaskManagerImpl::armSchedule()
+{
+    const auto due = nextDue();
+    if (!due) {
+        m_scheduleTimer.stop();
+        return;
+    }
+    // Monotonic timers stall across suspend, so a far fire is re-checked after scheduleMaxWait at most.
+    const qint64 ms = std::clamp<qint64>(now().msecsTo(*due), 0, m_options.scheduleMaxWait.count());
+    m_scheduleTimer.start(std::chrono::milliseconds(ms));
 }
 
 void TaskManagerImpl::fillQueue(Queue &q, bool open)
@@ -129,6 +176,13 @@ void TaskManagerImpl::pollProgress()
     }
     for (TaskId id : changed)
         emit taskChanged(id);
+    const bool running = hasRunningJob();
+    if (!running)
+        m_pollTimer.stop();
+    if (running && !m_resumeTimer.isActive())
+        m_resumeTimer.start();
+    else if (!running && m_resumeTimer.isActive())
+        m_resumeTimer.stop();
 }
 
 void TaskManagerImpl::saveResumeBlobs()

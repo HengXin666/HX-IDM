@@ -30,12 +30,15 @@ TaskManagerImpl::TaskManagerImpl(TaskManagerOptions options, QObject *parent)
     m_lastTick = now();
     restore();
 
+    // Nothing ticks while idle: poll and resume saves run only while a job runs (armPoll), the scheduler sleeps
+    // on a one-shot timer until the next retry or cron fire (armSchedule).
+    m_pollTimer.setInterval(m_options.pollInterval);
+    m_resumeTimer.setInterval(m_options.resumeSaveInterval);
+    m_scheduleTimer.setSingleShot(true);
+    m_scheduleTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_pollTimer, &QTimer::timeout, this, &TaskManagerImpl::pollProgress);
     connect(&m_resumeTimer, &QTimer::timeout, this, &TaskManagerImpl::saveResumeBlobs);
     connect(&m_scheduleTimer, &QTimer::timeout, this, &TaskManagerImpl::tick);
-    m_pollTimer.start(m_options.pollInterval);
-    m_resumeTimer.start(m_options.resumeSaveInterval);
-    m_scheduleTimer.start(m_options.scheduleInterval);
     // Engines are registered after construction; the first tick waits for the event loop.
     scheduleSoon();
 }
@@ -169,6 +172,7 @@ void TaskManagerImpl::persist(Task &t)
 {
     t.dirty = true;
     m_store.saveTask(t.rec);
+    armPoll();
 }
 
 void TaskManagerImpl::publish(TaskEvent::Kind kind, Task &t)

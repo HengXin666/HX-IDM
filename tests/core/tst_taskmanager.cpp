@@ -34,6 +34,8 @@ private slots:
     void queueSpeedLimit();
     void restartRestores();
     void coalescedChanges();
+    void idleRunsNoTimer();
+    void cronArmsOneShotAtNextFire();
 
 private:
     std::unique_ptr<TaskManagerImpl> make(TaskManagerOptions o = {})
@@ -41,8 +43,6 @@ private:
         o.dataDir = m_dir->path();
         if (o.pollInterval == 250ms)
             o.pollInterval = 20ms;
-        if (o.scheduleInterval == 1000ms)
-            o.scheduleInterval = 20ms;
         o.retryBase = 10ms;
         auto m = makeTaskManagerImpl(std::move(o));
         m->registry().addEngine(&m_engine);
@@ -230,7 +230,7 @@ void TstTaskManager::scheduleWithInjectedClock()
     QDateTime clock = QDateTime(QDate(2027, 1, 4), QTime(12, 0));
     TaskManagerOptions o;
     o.clock = [&] { return clock; };
-    o.scheduleInterval = 10'000ms;   // ticks driven by the test
+    o.scheduleMaxWait = 10'000ms;   // ticks driven by the test
     auto m = make(o);
     m->setQueue({"night", 2, 0, "0 2 * * *", "0 7 * * *"});
     auto s = spec("test://cdn/nightly", 1'000'000);
@@ -306,6 +306,47 @@ void TstTaskManager::coalescedChanges()
     const qint64 allowed = timer.elapsed() / 100 + 2;
     QVERIFY2(changed.size() <= allowed, qPrintable(QStringLiteral("%1 > %2").arg(changed.size()).arg(allowed)));
     QVERIFY(changed.size() >= 2);
+}
+
+namespace {
+QStringList activeTimers(QObject &o)
+{
+    QStringList out;
+    for (QTimer *t : o.findChildren<QTimer *>())
+        if (t->isActive())
+            out.append(QStringLiteral("%1ms%2").arg(t->interval()).arg(t->isSingleShot() ? " single" : ""));
+    return out;
+}
+} // namespace
+
+void TstTaskManager::idleRunsNoTimer()
+{
+    auto m = make();
+    QTest::qWait(30);
+    QCOMPARE(activeTimers(*m), QStringList());   // restored, nothing to do: nothing ticks
+    const TaskId id = m->add(spec("test://cdn/a", 300));
+    QTRY_VERIFY(!activeTimers(*m).isEmpty());   // poll + resume saves while the job runs
+    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Completed), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(activeTimers(*m), QStringList(), 2000);
+    m->pause(m->add(spec("test://cdn/b", 1'000'000)));
+    QTRY_COMPARE_WITH_TIMEOUT(activeTimers(*m), QStringList(), 2000);   // a paused job does not keep the poll
+    QVERIFY(!m->nextDue());
+}
+
+void TstTaskManager::cronArmsOneShotAtNextFire()
+{
+    QDateTime clock = QDateTime(QDate(2027, 1, 4), QTime(12, 0, 30));
+    TaskManagerOptions o;
+    o.clock = [&] { return clock; };
+    auto m = make(o);
+    m->setQueue({"night", 2, 0, "15 12 * * *", "0 7 * * *"});
+    QTRY_VERIFY(!activeTimers(*m).isEmpty());
+    QCOMPARE(*m->nextDue(), QDateTime(QDate(2027, 1, 4), QTime(12, 15)));
+    const auto timers = m->findChildren<QTimer *>();
+    const auto it = std::find_if(timers.begin(), timers.end(), [](QTimer *t) { return t->isActive(); });
+    QVERIFY((*it)->isSingleShot());
+    QVERIFY(std::abs((*it)->remainingTime() - 14 * 60'000 - 30'000) < 2000);
+    QCOMPARE(activeTimers(*m).size(), 1);   // only the one-shot, no poll
 }
 
 QTEST_GUILESS_MAIN(TstTaskManager)

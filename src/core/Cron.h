@@ -14,6 +14,8 @@ public:
     bool matches(const QDateTime &t) const;
     // Latest matching minute at or before t, searched back at most maxDays.
     std::optional<QDateTime> previousFire(const QDateTime &t, int maxDays = 400) const;
+    // Earliest matching minute strictly after t, searched ahead at most maxDays.
+    std::optional<QDateTime> nextFire(const QDateTime &t, int maxDays = 400) const;
 
 private:
     bool dayMatches(const QDate &d) const;
@@ -35,6 +37,8 @@ public:
     void configure(const QueueConfig &q, const QDateTime &now);
     bool update(const QDateTime &previousTick, const QDateTime &now, bool hasWork);
     bool isOpen() const { return m_open; }
+    // The next start or stop fire after now; nullopt for a queue without a schedule.
+    std::optional<QDateTime> nextFire(const QDateTime &now) const;
 
 private:
     std::optional<CronExpr> m_start;
