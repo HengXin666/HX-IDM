@@ -202,7 +202,7 @@ void TstStore::reopenKeepsData()
 void TstStore::newerSchemaIsNeverWritten()
 {
     QTemporaryDir dir;
-    const QString path = dir.filePath("s.sqlite");
+    const QString path = dir.filePath("hxidm.sqlite");   // the file TaskManagerImpl opens
     {
         Store store;
         QVERIFY(store.open(path));
@@ -213,6 +213,7 @@ void TstStore::newerSchemaIsNeverWritten()
     {
         TaskManagerImpl older(TaskManagerOptions{.dataDir = dir.path()});
         QVERIFY(!older.isStoreOpen());
+        QVERIFY2(older.store().error().contains("newer than this build"), qPrintable(older.store().error()));
         QCOMPARE(older.store().saveTask(sampleRecord()), false);
     }
     QCOMPARE(dirDigest(dir.path()), before);

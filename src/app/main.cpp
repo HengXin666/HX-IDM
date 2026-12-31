@@ -9,6 +9,7 @@
 //                                         without --demo the real core runs on a scratch data dir)
 //   hxidm --native-messaging             browser native messaging host (also Chrome / Firefox launch args):
 //                                         forwards to the running app's REST API (api/port, api/token)
+// Exits 78 without touching anything when the task database is newer than this build or cannot be opened.
 #include "AppController.h"
 #include "DemoTaskManager.h"
 #include "Screenshooter.h"
@@ -24,6 +25,7 @@
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMessageBox>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
@@ -43,6 +45,21 @@ int runNativeHost(int argc, char *argv[])
     const QUrl base(QStringLiteral("http://127.0.0.1:%1").arg(settings.value(QStringLiteral("api/port")).toUInt()));
     return hxidm::api::runNativeMessagingHost(
         hxidm::api::ApiClient(base, settings.value(QStringLiteral("api/token")).toString()));
+}
+
+constexpr int kRefuseExit = 78;   // EX_CONFIG; hx-idm.service does not restart on it (RestartPreventExitStatus)
+
+// The task database is newer than this build or unreadable: running would lose or overwrite the list.
+int refuseToRun(const QString &why, bool dialog)
+{
+    const QString text = QStringLiteral("HX-IDM 没有启动, 以免覆盖下载列表:\n%1\n\n"
+                                        "数据库没有被改动. 请运行写入它的那个版本 (packaging/update.sh 安装最新版), "
+                                        "或者把这个文件移走后以空列表启动")
+                             .arg(why);
+    fprintf(stderr, "hxidm: %s\n", qPrintable(text));
+    if (dialog)
+        QMessageBox::critical(nullptr, QStringLiteral("HX-IDM"), text);
+    return kRefuseExit;
 }
 
 bool hasArg(const QStringList &args, QLatin1StringView name)
@@ -173,6 +190,8 @@ int main(int argc, char *argv[])
     opts.dataDir = scratchRun ? scratch.filePath(QStringLiteral("data"))
                             : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     auto runtime = AppRuntime::create(opts, settings.get());
+    if (const QString why = runtime->storeError(); !why.isEmpty())
+        return refuseToRun(why, !cli.isSet(hiddenOpt));
     AppController controller(&runtime->tasks(), settings.get(), opts.demo);
     controller.setRss(runtime->rss());
     auto syncPlugins = [&] {

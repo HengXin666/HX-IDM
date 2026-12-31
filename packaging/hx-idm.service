@@ -11,6 +11,8 @@ Type=simple
 ExecStart=/home/hx/Apps/HX-IDM.AppImage --start-hidden
 Restart=on-failure
 RestartSec=3
+# 78: the database is newer than this build; restarting would not help (src/app/main.cpp)
+RestartPreventExitStatus=78
 Slice=app.slice
 MemoryHigh=150M
 
