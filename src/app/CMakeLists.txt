@@ -16,10 +16,14 @@ qt_add_library(hxidm_appmodels STATIC
 target_include_directories(hxidm_appmodels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract hxidm_rss Qt6::Core Qt6::Gui)
 
+if(NOT TARGET hxidm_island)   # src/island is not in the root module list
+    add_subdirectory(${CMAKE_SOURCE_DIR}/src/island ${CMAKE_BINARY_DIR}/src/island)
+endif()
+
 # AppRuntime: the real core, engines, plugin host, hooks, RSS and API behind the UI (also used by tests/e2e).
 qt_add_library(hxidm_wiring STATIC wiring.h wiring.cpp wiringparts.h wiringparts.cpp wiringdemo.cpp)
 target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http hxidm_bt hxidm_media
-    hxidm_plugin hxidm_hooks hxidm_rss hxidm_api)
+    hxidm_plugin hxidm_hooks hxidm_rss hxidm_api hxidm_island)
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
 add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
 

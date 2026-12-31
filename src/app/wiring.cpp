@@ -8,6 +8,7 @@
 #include <bt.h>
 #include <core/core.h>
 #include <hooks.h>
+#include <island.h>
 #include <http.h>
 #include <media.h>
 #include <plugin/pluginhost.h>
@@ -36,12 +37,14 @@ struct AppRuntime::Impl {
     std::unique_ptr<plugin::PluginHost> plugins;
     std::unique_ptr<rss::RssService> rss;
     std::unique_ptr<api::ApiServer> api;
+    std::unique_ptr<island::IslandProvider> island;
 
     QVariant value(const char *key) const { return settings->value(QString::fromLatin1(key)); }
     void mirrorSettings();
     void applySchedule();
     void applyHooks();
     void applyApi();
+    void applyIsland();
     QJsonArray pluginJson() const;
 };
 
@@ -113,6 +116,12 @@ void AppRuntime::Impl::applyApi()
     }
 }
 
+void AppRuntime::Impl::applyIsland()
+{
+    island->setNotifyOnComplete(core->settings().get<bool>(QLatin1String(island::kSettingNotifyOnComplete), true));
+    island->setEnabled(core->settings().get<bool>(QLatin1String(island::kSettingEnabled), true));
+}
+
 QJsonArray AppRuntime::Impl::pluginJson() const
 {
     QJsonArray out;
@@ -176,6 +185,9 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
     d.rss = std::make_unique<rss::RssService>(*d.tasks, rssStorage(store));
     d.rss->setAutoRefresh(true);
     d.applyApi();
+    d.island = std::make_unique<island::IslandProvider>(*d.tasks);
+    d.applyIsland();
+    connect(d.island.get(), &island::IslandProvider::showRequested, rt.get(), &AppRuntime::showRequested);
 
     connect(settings, &AppSettings::changed, rt.get(), [&d](const QString &key, const QVariant &value) {
         if (!key.startsWith(QLatin1String("queue/parked/")))
@@ -186,6 +198,8 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
             d.applyHooks();
         else if (key.startsWith(QLatin1String("api/")))
             d.applyApi();
+        else if (key.startsWith(QLatin1String("island/")))
+            d.applyIsland();
     });
     return rt;
 }

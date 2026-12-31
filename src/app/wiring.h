@@ -47,6 +47,7 @@ public:
 
 signals:
     void pluginsChanged();
+    void showRequested();          // HX-Island "打开": show or re-create the window
 
 private:
     AppRuntime() = default;
