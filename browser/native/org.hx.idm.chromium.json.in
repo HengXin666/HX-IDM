@@ -1,0 +1,7 @@
+{
+  "name": "org.hx.idm",
+  "description": "HX-IDM native messaging host",
+  "path": "@HXIDM_PATH@",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://@EXTENSION_ID@/"]
+}
