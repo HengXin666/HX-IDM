@@ -9,3 +9,4 @@ endfunction()
 
 hxidm_media_test(tst_hls hxidm_media)
 hxidm_media_test(tst_dash hxidm_media)
+hxidm_media_test(tst_hooks hxidm_hooks)
