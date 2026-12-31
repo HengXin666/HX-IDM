@@ -110,6 +110,16 @@ NativeHandler restForwardingHandler(const ApiClient &client)
     };
 }
 
+bool isNativeMessagingLaunch(const QStringList &args)
+{
+    const QStringList rest = args.mid(1);
+    if (rest.contains(QStringLiteral("--native-messaging")))
+        return true;
+    if (!rest.isEmpty() && rest.first().startsWith(QLatin1String("chrome-extension://")))
+        return true;
+    return rest.size() == 2 && rest[0].endsWith(QLatin1String(".json")) && rest[1].contains(u'@');
+}
+
 int runNativeMessagingHost(const ApiClient &client)
 {
     QFile in, out;

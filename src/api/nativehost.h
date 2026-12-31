@@ -41,6 +41,10 @@ int runNativeHost(QIODevice &in, QIODevice &out, const NativeHandler &handler);
 // Maps extension messages onto the REST API of the running app.
 NativeHandler restForwardingHandler(const ApiClient &client);
 
+// True when the browser started the app as a host: an explicit --native-messaging, Chrome/Edge's
+// "chrome-extension://<id>/" origin argument, or Firefox's "<manifest>.json <extension-id>" pair.
+bool isNativeMessagingLaunch(const QStringList &args);
+
 // stdin/stdout + restForwardingHandler.
 int runNativeMessagingHost(const ApiClient &client);
 
