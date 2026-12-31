@@ -111,6 +111,7 @@ jobs:
           desktop-file-validate packaging/hx-idm.desktop
           # the build tree's plugin dir is baked in as a dev fallback; only usr/bin/plugins may be found
           rm -rf build/appimage/qt/plugins-dist
+          set -o pipefail
           "${app}" --recreate-check 2 2>&1 | tee recreate.log
           if grep -E 'failed to load component|is not a type|unavailable' recreate.log; then
             echo "::error::the UI did not load from the AppImage"
