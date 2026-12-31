@@ -7,7 +7,8 @@ namespace {
 bool progressDiffers(const TaskProgress &a, const TaskProgress &b)
 {
     return a.done != b.done || a.total != b.total || a.downSpeed != b.downSpeed || a.upSpeed != b.upSpeed
-        || a.connections != b.connections || a.seeds != b.seeds || a.map.levels != b.map.levels;
+        || a.connections != b.connections || a.seeds != b.seeds || a.map.levels != b.map.levels
+        || a.stage != b.stage;
 }
 
 bool filesDiffer(const QList<FileEntry> &a, const QList<FileEntry> &b)

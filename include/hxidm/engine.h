@@ -5,12 +5,14 @@
 
 #include <hxidm/types.h>
 
+#include <QFuture>
 #include <QObject>
 #include <memory>
 
 namespace hxidm {
 
 class Bandwidth;   // core/Bandwidth.h: global token bucket, shared by all jobs
+class Registry;    // services.h: lets a composite job hand its payload to another engine (a site plugin -> http)
 
 struct JobContext {
     TaskId id;
@@ -18,7 +20,39 @@ struct JobContext {
     QByteArray resumeState;   // last Job::saveState(), empty for a fresh task
     Bandwidth *bandwidth = nullptr;
     QString tempDir;          // per-task scratch inside the save dir (.hxidm/<id>)
+    Registry *registry = nullptr;   // set by core; a composite job finds the engine for its child downloads here
 };
+
+// What an engine can tell about a source before a task exists (new-download preview). No side effects.
+struct SourceInfo {
+    QString title;
+    qint64 size = -1;
+    qint32 fileCount = -1;
+    QString error;            // empty when the source looks fine
+    bool needsPasscode = false;   // a share that wants an extraction code (提取码) before it can be read
+    bool needsLogin = false;
+};
+
+// A command an engine offers on one of its tasks ("清理网盘残留", "命名并解压"). fields are text inputs the UI
+// asks for first; a field named "password" or ending in "Password" is shown masked.
+struct TaskActionField {
+    QString key;
+    QString title;
+    QString value;            // prefilled
+};
+struct TaskAction {
+    QString id;
+    QString label;
+    QString hint;
+    QList<TaskActionField> fields;
+    bool suggested = false;   // the UI may open it unasked (a failed share that only needs its 提取码)
+};
+struct TaskActionResult {
+    bool ok = false;
+    QString message;
+    bool restart = false;     // the caller starts the task again (TaskManager::start) after this action
+};
+
 
 class Job : public QObject {
     Q_OBJECT
@@ -58,6 +92,15 @@ public:
     // 0 = cannot handle; higher wins. Lets a plugin outrank the built-in http engine for one site.
     virtual int score(const TaskSpec &spec) const = 0;
     virtual std::unique_ptr<Job> createJob(const JobContext &ctx) = 0;
+
+    // Optional, for site engines (netdisk shares). Defaults: nothing to inspect, no actions.
+    virtual QFuture<SourceInfo> inspect(const TaskSpec & /*spec*/) { return QtFuture::makeReadyValueFuture(SourceInfo{}); }
+    virtual QList<TaskAction> actions(const TaskSnapshot & /*task*/) const { return {}; }
+    virtual QFuture<TaskActionResult> runAction(const TaskSnapshot & /*task*/, const QString & /*actionId*/,
+                                                const QVariantMap & /*args*/)
+    {
+        return QtFuture::makeReadyValueFuture(TaskActionResult{false, QStringLiteral("unsupported action"), false});
+    }
 };
 
 } // namespace hxidm
