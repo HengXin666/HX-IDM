@@ -10,7 +10,7 @@ Dialog {
     id: dlg
     parent: B.Overlay.overlay
     title: qsTr("新建下载")
-    text: qsTr("每行一个链接: http(s) / ftp / magnet / ed2k / .torrent, 可在后面加 out=文件名")
+    text: qsTr("每行一个链接: http(s) / ftp / magnet / ed2k / .torrent / 网盘分享 (如夸克), 可在后面加 out=文件名")
     iconName: "download"
     dialogWidth: 680
 
@@ -20,10 +20,13 @@ Dialog {
     readonly property int lineCount: editor.text.split("\n").filter(l => l.trim() !== "" && l.trim()[0] !== "#").length
     readonly property var torrent: items.find(i => (i.files || []).length > 0)
     property var torrentFiles: []
+    // Share links whose preview says they need an extraction code (提取码); the code goes on as ?pwd=.
+    readonly property var lockedSources: items.filter(i => i.needsPasscode).map(i => i.source)
     signal added(int count)
 
     function openWith(text) {
-        editor.text = text
+        editor.text = app.normalizeLinks(text)
+        passcode.text = ""
         dirField.text = app.setting("download/dir")
         const c = connectionChoices.indexOf(Number(app.setting("download/connections")))
         connections.currentIndex = c >= 0 ? c : 2
@@ -34,6 +37,13 @@ Dialog {
         editor.textArea.forceActiveFocus()
         if (text !== "") previewNow()
     }
+    function linksWithCode() {
+        return app.withPasscode(app.normalizeLinks(editor.text), passcode.text, lockedSources)
+    }
+    function applyPasscode() {
+        if (passcode.text.trim() === "") return
+        editor.text = linksWithCode()   // the preview runs again and checks the code
+    }
     function previewNow() {
         resolving = true
         app.preview(editor.text)
@@ -43,7 +53,7 @@ Dialog {
         if (torrentFiles.length && torrentFiles.some(f => !f.wanted))
             options.wantedIndices = torrentFiles.filter(f => f.wanted).map(f => f.index)
         const q = app.queues[queue.currentIndex]
-        const ids = app.add(editor.text, dirField.text, q ? q.name : "", options)
+        const ids = app.add(linksWithCode(), dirField.text, q ? q.name : "", options)
         close()
         dlg.added(ids.length)
     }
@@ -65,6 +75,20 @@ Dialog {
         Layout.preferredHeight: 116
         placeholderText: "https://example.com/file.zip\nmagnet:?xt=urn:btih:…"
         onTextChanged: debounce.restart()
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: dlg.lockedSources.length > 0
+        spacing: Theme.space2
+        TextField {
+            id: passcode
+            Layout.fillWidth: true
+            iconName: "key"
+            placeholderText: qsTr("这个分享需要提取码")
+            onAccepted: dlg.applyPasscode()
+        }
+        Button { text: qsTr("验证"); enabled: passcode.text.trim() !== ""; onClicked: dlg.applyPasscode() }
     }
 
     RowLayout {
@@ -141,7 +165,8 @@ Dialog {
                         elide: Text.ElideMiddle
                     }
                     Text {
-                        text: modelData.error || Fmt.bytes(modelData.size, HxUtil.formatBytes)
+                        text: modelData.error || (modelData.fileCount > 1 ? qsTr("%1 项 · ").arg(modelData.fileCount) : "")
+                              + Fmt.bytes(modelData.size, HxUtil.formatBytes)
                         color: Theme.mutedForeground
                         font.pixelSize: Theme.fontSmall
                         font.features: { "tnum": 1 }

@@ -33,6 +33,7 @@ TransferRow {
     iconName: Fmt.categoryIcon(model.category)
     detail: {
         if (taskState === "selecting") return qsTr("等待选择要下载的文件")
+        if (model.stage && taskState !== "completed" && taskState !== "queued") return model.stage
         if (taskState === "resolving") return qsTr("正在解析链接…")
         if (taskState === "completed") return Fmt.engineText(engine)
         if (engine === "bt" && (taskState === "downloading" || taskState === "seeding"))

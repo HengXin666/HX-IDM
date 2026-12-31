@@ -54,6 +54,8 @@ AppWindow {
         function onClipboardLink(text) {
             win.toast(qsTr("剪贴板里有链接"), "info", 6000, qsTr("下载"), () => win.newDownload(text))
         }
+        function onActionSuggested(id, action) { taskActions.openFor(id, action) }
+        function onTaskActionDone(id, actionId, ok, message) { win.toast(message, ok ? "success" : "error") }
         function onTaskFinished(name, ok, message) {
             if (!app.setting("general/notifyOnComplete")) return
             notices.post({ title: ok ? qsTr("下载完成") : qsTr("下载失败"), text: ok ? name : name + "\n" + message,
@@ -154,6 +156,8 @@ AppWindow {
         id: newDialog
         onAdded: n => win.toast(qsTr("已添加 %1 个任务").arg(n), "success")
     }
+
+    TaskActionDialog { id: taskActions }
 
     Shortcut { sequence: "Ctrl+N"; onActivated: win.newDownload("") }
 

@@ -8,7 +8,8 @@ qt_add_library(hxidm_appmodels STATIC
     TaskFormat.h TaskFormat.cpp
     DemoTaskManager.h DemoTaskManager.cpp DemoTaskSeed.cpp
     DemoServices.h DemoServices.cpp
-    AppController.h AppController.cpp
+    AppController.h AppController.cpp AppControllerActions.cpp
+    ShareText.h ShareText.cpp
     AppSettings.h AppSettings.cpp
     PluginListModel.h PluginListModel.cpp
     RssBridge.h RssBridge.cpp
@@ -26,7 +27,7 @@ qt_add_library(hxidm_wiring STATIC wiring.h wiring.cpp wiringparts.h wiringparts
 target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http hxidm_bt hxidm_media
     hxidm_plugin hxidm_hooks hxidm_rss hxidm_api hxidm_island)
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
-add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
+add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_quark hxidm_js_plugins)
 
 # FilePicker: every file / folder pick goes through the xdg portal (HX-Erabu), then hx-pick, then Qt's dialog.
 find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Qml)
