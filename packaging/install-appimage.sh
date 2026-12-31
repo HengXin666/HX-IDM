@@ -7,7 +7,8 @@
 #   ~/.config/systemd/user/hx-idm.service                      resident unit (--start-hidden), enabled, not started
 # Usage: packaging/install-appimage.sh [--start] [--default-handler] [HX-IDM-<ver>-x86_64.AppImage]
 #   --start             also (re)start hx-idm.service now
-#   --default-handler   make HX-IDM the default app for magnet: links and .torrent files
+#   --default-handler   make HX-IDM the default app for magnet: links and .torrent files (otherwise the current
+#                       default for them is kept, written to mimeapps.list if it was only implicit)
 #   (default file: newest HX-IDM-*.AppImage in the current directory, then in dist/)
 # Environment: APPS_DIR (default ~/Apps)
 set -euo pipefail
@@ -45,7 +46,7 @@ for arg in "$@"; do
     case "${arg}" in
         --start) start=1 ;;
         --default-handler) default_handler=1 ;;
-        -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
         -*) die "unknown option ${arg}" ;;
         *) src="${arg}" ;;
     esac
@@ -78,6 +79,16 @@ icon="${ext}/icons/hicolor/scalable/apps/hx-idm.svg"
 put "${icon}" "${ICONS}/scalable/apps/hx-idm.svg" 0644
 if [[ -f "${ext}/icons/hicolor/256x256/apps/hx-idm.png" ]]; then
     put "${ext}/icons/hicolor/256x256/apps/hx-idm.png" "${ICONS}/256x256/apps/hx-idm.png" 0644
+fi
+
+# A new entry for magnet / .torrent would silently win over a system-wide handler that is only the default by
+# preference (nothing in mimeapps.list); without --default-handler that handler is written down first, so it stays
+previous_defaults=()
+if [[ ${default_handler} == 0 ]] && command -v xdg-mime >/dev/null; then
+    for t in "${MIME_TYPES[@]}"; do
+        prev="$(xdg-mime query default "${t}" 2>/dev/null || true)"
+        if [[ -n "${prev}" && "${prev}" != "${DESKTOP_ID}" ]]; then previous_defaults+=("${t}=${prev}"); fi
+    done
 fi
 
 log "desktop entry -> ${DESKTOP_DEST}"
@@ -117,6 +128,13 @@ else
     echo "warning: no systemd user session; ${UNIT} installed but not enabled" >&2
 fi
 
+for pd in "${previous_defaults[@]}"; do
+    t="${pd%%=*}" prev="${pd#*=}"
+    if [[ "$(xdg-mime query default "${t}" 2>/dev/null || true)" != "${prev}" ]]; then
+        log "keep ${prev} as the default for ${t}"
+        xdg-mime default "${prev}" "${t}"
+    fi
+done
 if [[ ${default_handler} == 1 ]]; then
     command -v xdg-mime >/dev/null || die "--default-handler needs xdg-mime"
     for t in "${MIME_TYPES[@]}"; do
