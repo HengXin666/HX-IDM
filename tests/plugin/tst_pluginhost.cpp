@@ -164,6 +164,24 @@ private slots:
         delete reply;
     }
 
+    // #18: several links at once interleave suspended generators on one engine
+    void qqFlashTransferResolvesSharesConcurrently()
+    {
+        FakeQFile qfile(server);
+        const QUrl share(QStringLiteral("https://qfile.qq.com/q/abc123"));
+        Resolver *r = resolverFor(share.toString(), "hx.qq-flash-transfer");
+        QVERIFY(r);
+        QVERIFY(host->configure("hx.qq-flash-transfer", {{"apiBase", server.url("")}}));
+        QList<QFuture<ResolveResult>> futures;
+        for (int i = 0; i < 3; ++i)
+            futures << r->resolve(share, {});
+        for (const QFuture<ResolveResult> &f : futures) {
+            const ResolveResult res = await(f);
+            QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+            QCOMPARE(res.items.size(), 37);
+        }
+    }
+
     void qqFlashTransferLive()
     {
         if (qEnvironmentVariable("HXIDM_LIVE_QFILE") != "1")
