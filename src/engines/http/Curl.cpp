@@ -1,5 +1,6 @@
 #include "Curl.h"
 
+#include <QFile>
 #include <mutex>
 
 namespace hxidm::http {
@@ -35,6 +36,8 @@ void applyCommon(CURL *easy, const QByteArray &url, const JobOptions &opts, curl
     curl_easy_setopt(easy, CURLOPT_USERAGENT, ua.constData());   // libcurl copies string options
     if (!opts.proxy.isEmpty())
         curl_easy_setopt(easy, CURLOPT_PROXY, opts.proxy.toUtf8().constData());
+    if (!opts.caFile.isEmpty())
+        curl_easy_setopt(easy, CURLOPT_CAINFO, QFile::encodeName(opts.caFile).constData());
     if (headers)
         curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
 }

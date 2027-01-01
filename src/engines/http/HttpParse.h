@@ -27,6 +27,7 @@ struct JobOptions {
     QByteArray sha256;   // lower-case hex, empty = no check
     QByteArray md5;
     QString proxy;
+    QString caFile;      // extra CA bundle (PEM) for https, e.g. a NAS with its own CA
     QString userAgent = QStringLiteral("HX-IDM/0.1");
     QList<QByteArray> headers;   // "Name: value", excluding User-Agent
 };

@@ -93,6 +93,7 @@ JobOptions parseOptions(const TaskSpec &spec)
     o.sha256 = opt.value(QStringLiteral("sha256")).toString().trimmed().toLower().toLatin1();
     o.md5 = opt.value(QStringLiteral("md5")).toString().trimmed().toLower().toLatin1();
     o.proxy = opt.value(QStringLiteral("proxy")).toString();
+    o.caFile = opt.value(QStringLiteral("caFile")).toString();
     for (auto it = spec.headers.cbegin(); it != spec.headers.cend(); ++it) {
         if (it.key().compare(QLatin1String("User-Agent"), Qt::CaseInsensitive) == 0)
             o.userAgent = it.value();
