@@ -14,6 +14,8 @@ qt_add_library(hxidm_appmodels STATIC
     PluginListModel.h PluginListModel.cpp
     RssBridge.h RssBridge.cpp
     SingleInstance.h SingleInstance.cpp
+    TrayIcon.h TrayIcon.cpp
+    TrayPresenter.h TrayPresenter.cpp
 )
 target_include_directories(hxidm_appmodels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract hxidm_rss Qt6::Core Qt6::Gui Qt6::Network)
@@ -72,6 +74,12 @@ if(HXIDM_BUILD_TESTS)
     target_link_libraries(tst_appmodels PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_models COMMAND tst_appmodels)
     set_tests_properties(app_models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(tst_tray tests/tst_tray.cpp)
+    target_link_libraries(tst_tray PRIVATE hxidm_appmodels Qt6::Test)
+    target_compile_definitions(tst_tray PRIVATE HXIDM_ICON_DIR="${CMAKE_SOURCE_DIR}/packaging/icons")
+    add_test(NAME app_tray COMMAND tst_tray)
+    set_tests_properties(app_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
     qt_add_executable(tst_singleinstance tests/tst_singleinstance.cpp)
     target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)

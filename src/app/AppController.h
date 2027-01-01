@@ -50,6 +50,8 @@ public:
     bool clipboardWatch() const { return clipboardWatch_; }
     void setClipboardWatch(bool on);
     bool demo() const { return demo_; }
+    QList<TaskSnapshot> snapshots() const { return tm_->tasks(); }
+    QString linkOnClipboard() const;   // the clipboard text when it is a link, else empty
 
     // One task per non-empty line ("url" or "url out=name"); returns the new ids. options.wantedIndices (torrent
     // file indices picked in the preview) answers the task's file selection as soon as it asks for one.
@@ -87,7 +89,7 @@ public:
 
     void sampleSpeed();
     void setSampling(bool on);   // off for screenshot runs: the graph keeps the history it has
-    // Someone shows the speed (a visible window, the tray glyph). The 1 Hz sampler runs only while someone does
+    // Someone shows the speed (a visible window, the tray tooltip). The 1 Hz sampler runs only while someone does
     // and a task moves data; otherwise it is stopped and the last sample reads zero.
     void setSpeedShown(bool shown);
     bool isSampling() const { return sampler_.isActive(); }
@@ -98,6 +100,7 @@ signals:
     void clipboardWatchChanged();
     void clipboardLink(const QString &text);
     void previewReady(const QVariantList &items);
+    void tasksChanged();   // a task was added, removed or changed state (not on progress)
     void taskFinished(const QString &name, bool ok, const QString &message);
     void logChanged(qulonglong id);
     void settingChanged(const QString &key, const QVariant &value);

@@ -63,9 +63,12 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
         const auto prev = lastState_.value(id.value, snap->state);
         if (prev != snap->state)
             log(id, tr("状态: %1 → %2").arg(stateKey(prev), stateKey(snap->state)));
+        const bool known = lastState_.contains(id.value);
         lastState_.insert(id.value, snap->state);
         if (movesData(prev) != movesData(snap->state))
             updateSampler();
+        if (!known || prev != snap->state)
+            emit tasksChanged();
         if (snap->state == TaskState::Selecting && pendingSelection_.contains(id.value))
             QMetaObject::invokeMethod(this, [this, id, wanted = pendingSelection_.take(id.value)] {
                 tm_->resolveSelection(id, wanted);
@@ -81,9 +84,17 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
     for (const char *k : {"download/limitDown", "download/limitUp", "general/clipboardWatch"})
         applySetting(QString::fromLatin1(k), settings_->value(QString::fromLatin1(k)));
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &AppController::onClipboard);
+    connect(tm_, &TaskManager::taskAdded, this, [this](TaskId id) {
+        if (const auto snap = tm_->task(id); snap && !lastState_.contains(id.value)) {
+            lastState_.insert(id.value, snap->state);
+            updateSampler();
+        }
+        emit tasksChanged();
+    });
     connect(tm_, &TaskManager::taskRemoved, this, [this](TaskId id) {
         lastState_.remove(id.value);
         updateSampler();
+        emit tasksChanged();
     });
     sampler_.setInterval(1000);
     connect(&sampler_, &QTimer::timeout, this, &AppController::sampleSpeed);
@@ -142,6 +153,12 @@ void AppController::applySetting(const QString &key, const QVariant &value)
         filter_.setGroupBySeries(value.toBool());
     }
     emit settingChanged(key, value);
+}
+
+QString AppController::linkOnClipboard() const
+{
+    const QString text = QGuiApplication::clipboard()->text().trimmed();
+    return looksLikeLink(text) ? text : QString();
 }
 
 void AppController::onClipboard()
