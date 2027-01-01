@@ -1,5 +1,5 @@
 // AppController: everything QML asks of the app, as Q_INVOKABLEs over the TaskManager contract, plus the models
-// it reads (tasks, filtered, plugins), the global speed history for the graph, the clipboard watch and settings.
+// it reads (tasks, filtered, plugins, upstreams), the global speed history for the graph, the clipboard watch and settings.
 //   AppController app(taskManager, settings);  engine.rootContext()->setContextProperty("app", &app);
 //   QML: app.add(text, dir, queue, { maxConnections: 8 }); app.pause(ids); app.exportTxt(ids, path)
 // Ids cross into QML as numbers (qulonglong); lists of ids as arrays.
@@ -10,8 +10,10 @@
 #include "RssBridge.h"
 #include "TaskFilterModel.h"
 #include "TaskListModel.h"
+#include "UpstreamListModel.h"
 
 #include <QTimer>
+#include <functional>
 
 namespace hxidm::app {
 
@@ -21,6 +23,7 @@ class AppController : public QObject {
     Q_PROPERTY(QObject *filtered READ filtered CONSTANT)
     Q_PROPERTY(QObject *plugins READ plugins CONSTANT)
     Q_PROPERTY(QObject *rss READ rss CONSTANT)
+    Q_PROPERTY(QObject *upstreams READ upstreams CONSTANT)
     Q_PROPERTY(QVariantList downHistory READ downHistory NOTIFY speedSampled)
     Q_PROPERTY(QVariantList upHistory READ upHistory NOTIFY speedSampled)
     Q_PROPERTY(double downSpeed READ downSpeed NOTIFY speedSampled)
@@ -39,6 +42,8 @@ public:
     QObject *plugins() { return &plugins_; }
     PluginListModel &pluginList() { return plugins_; }
     QObject *rss() { return &rss_; }
+    QObject *upstreams() { return &upstreams_; }
+    UpstreamListModel &upstreamList() { return upstreams_; }
     void setRss(rss::RssService *service) { rss_.setService(service); }
     QVariantList downHistory() const { return downHistory_; }
     QVariantList upHistory() const { return upHistory_; }
@@ -49,6 +54,8 @@ public:
     bool clipboardWatch() const { return clipboardWatch_; }
     void setClipboardWatch(bool on);
     bool demo() const { return demo_; }
+    QList<TaskSnapshot> snapshots() const { return tm_->tasks(); }
+    QString linkOnClipboard() const;   // the clipboard text when it is a link, else empty
 
     // One task per non-empty line ("url" or "url out=name"); returns the new ids. options.wantedIndices (torrent
     // file indices picked in the preview) answers the task's file selection as soon as it asks for one.
@@ -72,12 +79,21 @@ public:
     Q_INVOKABLE void setQueue(const QString &name, int maxActive, const QString &startCron, const QString &stopCron);
     Q_INVOKABLE QStringList taskLog(qulonglong id) const;
 
+    // Site plugins (AppControllerActions.cpp). A share blob pasted or copied becomes its links; a preview line that
+    // needs an extraction code says needsPasscode, and withPasscode puts the code on those lines before add().
+    Q_INVOKABLE QString normalizeLinks(const QString &text) const;
+    Q_INVOKABLE QString withPasscode(const QString &batch, const QString &passcode, const QStringList &sources) const;
+    // [{ id, label, hint, suggested, fields: [{ key, title, value, secret }] }] the task's engine offers now.
+    Q_INVOKABLE QVariantList taskActions(qulonglong id) const;
+    // Runs one; answers with taskActionDone and restarts the task when the action asks for it.
+    Q_INVOKABLE void runTaskAction(qulonglong id, const QString &actionId, const QVariantMap &args);
+
     Q_INVOKABLE QVariant setting(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
 
     void sampleSpeed();
     void setSampling(bool on);   // off for screenshot runs: the graph keeps the history it has
-    // Someone shows the speed (a visible window, the tray glyph). The 1 Hz sampler runs only while someone does
+    // Someone shows the speed (a visible window, the tray tooltip). The 1 Hz sampler runs only while someone does
     // and a task moves data; otherwise it is stopped and the last sample reads zero.
     void setSpeedShown(bool shown);
     bool isSampling() const { return sampler_.isActive(); }
@@ -88,9 +104,12 @@ signals:
     void clipboardWatchChanged();
     void clipboardLink(const QString &text);
     void previewReady(const QVariantList &items);
+    void tasksChanged();   // a task was added, removed or changed state (not on progress)
     void taskFinished(const QString &name, bool ok, const QString &message);
     void logChanged(qulonglong id);
     void settingChanged(const QString &key, const QVariant &value);
+    void taskActionDone(qulonglong id, const QString &actionId, bool ok, const QString &message);
+    void actionSuggested(qulonglong id, const QVariantMap &action);   // a failed task that only needs an answer
 
 private:
     void applySetting(const QString &key, const QVariant &value);
@@ -98,6 +117,9 @@ private:
     void log(TaskId id, const QString &line);
     void onClipboard();
     void updateSampler();
+    Engine *engineOf(const TaskSnapshot &t) const;
+    void inspectLine(const QString &source, bool hasOutName, std::function<void(QVariantMap)> done);
+    void suggestAction(TaskId id);
 
     TaskManager *tm_;
     AppSettings *settings_;
@@ -105,6 +127,7 @@ private:
     TaskListModel model_;
     TaskFilterModel filter_;
     PluginListModel plugins_;
+    UpstreamListModel upstreams_;
     RssBridge rss_;
     QTimer sampler_;
     bool samplingAllowed_ = true;

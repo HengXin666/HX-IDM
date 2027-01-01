@@ -85,6 +85,7 @@ constexpr auto kAutoExport = R"JS(
 ;if (typeof resolve === 'function' && typeof module.exports.resolve !== 'function') module.exports.resolve = resolve;
 if (typeof accelerate === 'function' && typeof module.exports.accelerate !== 'function') module.exports.accelerate = accelerate;
 if (typeof onEvent === 'function' && typeof module.exports.onEvent !== 'function') module.exports.onEvent = onEvent;
+if (typeof probe === 'function' && typeof module.exports.probe !== 'function') module.exports.probe = probe;
 )JS";
 
 QString describe(const QJSValue &e)

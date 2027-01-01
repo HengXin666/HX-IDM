@@ -1,8 +1,8 @@
 // NewDownloadDialog: paste one or many links (one per line, `out=name` optional), pick the folder, queue and
-// connections, see what each line resolves to (name, size, torrent files), then add them all.
+// connections, see what each line resolves to (name, size, torrent files), then add them all. A link a parse
+// plugin takes shows that plugin's upstream state (可用 / 需登录 / ...) under the editor.
 import QtQuick
 import QtQuick.Controls.Basic as B
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import HxUi
 import "Fmt.js" as Fmt
@@ -11,7 +11,7 @@ Dialog {
     id: dlg
     parent: B.Overlay.overlay
     title: qsTr("新建下载")
-    text: qsTr("每行一个链接: http(s) / ftp / magnet / ed2k / .torrent, 可在后面加 out=文件名")
+    text: qsTr("每行一个链接: http(s) / ftp / magnet / ed2k / .torrent / 网盘分享 (如夸克), 可在后面加 out=文件名")
     iconName: "download"
     dialogWidth: 680
 
@@ -21,10 +21,14 @@ Dialog {
     readonly property int lineCount: editor.text.split("\n").filter(l => l.trim() !== "" && l.trim()[0] !== "#").length
     readonly property var torrent: items.find(i => (i.files || []).length > 0)
     property var torrentFiles: []
+    // Share links whose preview says they need an extraction code (提取码); the code goes on as ?pwd=.
+    readonly property var lockedSources: items.filter(i => i.needsPasscode).map(i => i.source)
+    property var upstream: ({})
     signal added(int count)
 
     function openWith(text) {
-        editor.text = text
+        editor.text = app.normalizeLinks(text)
+        passcode.text = ""
         dirField.text = app.setting("download/dir")
         const c = connectionChoices.indexOf(Number(app.setting("download/connections")))
         connections.currentIndex = c >= 0 ? c : 2
@@ -35,6 +39,13 @@ Dialog {
         editor.textArea.forceActiveFocus()
         if (text !== "") previewNow()
     }
+    function linksWithCode() {
+        return app.withPasscode(app.normalizeLinks(editor.text), passcode.text, lockedSources)
+    }
+    function applyPasscode() {
+        if (passcode.text.trim() === "") return
+        editor.text = linksWithCode()   // the preview runs again and checks the code
+    }
     function previewNow() {
         resolving = true
         app.preview(editor.text)
@@ -44,7 +55,7 @@ Dialog {
         if (torrentFiles.length && torrentFiles.some(f => !f.wanted))
             options.wantedIndices = torrentFiles.filter(f => f.wanted).map(f => f.index)
         const q = app.queues[queue.currentIndex]
-        const ids = app.add(editor.text, dirField.text, q ? q.name : "", options)
+        const ids = app.add(linksWithCode(), dirField.text, q ? q.name : "", options)
         close()
         dlg.added(ids.length)
     }
@@ -60,12 +71,52 @@ Dialog {
     }
     Timer { id: debounce; interval: 450; onTriggered: dlg.previewNow() }
 
+    function refreshUpstream() {
+        const before = dlg.upstream.pluginId
+        dlg.upstream = app.upstreams.statusForUrl(editor.text)
+        if (dlg.upstream.pluginId && dlg.upstream.pluginId !== before && !dlg.upstream.checked)
+            app.upstreams.checkPlugin(dlg.upstream.pluginId)
+    }
+    Connections {
+        target: app.upstreams
+        function onDataChanged() { dlg.refreshUpstream() }
+        function onModelReset() { dlg.refreshUpstream() }
+    }
+
     CodeEditor {
         id: editor
         Layout.fillWidth: true
         Layout.preferredHeight: 116
         placeholderText: "https://example.com/file.zip\nmagnet:?xt=urn:btih:…"
-        onTextChanged: debounce.restart()
+        onTextChanged: { debounce.restart(); dlg.refreshUpstream() }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !!dlg.upstream.pluginId
+        spacing: Theme.space2
+        Badge { dot: true; tone: dlg.upstream.tone || "neutral"; text: (dlg.upstream.pluginName || "") + " · " + (dlg.upstream.stateText || "") }
+        Text {
+            Layout.fillWidth: true
+            text: dlg.upstream.detail || ""
+            color: Theme.mutedForeground
+            font.pixelSize: Theme.fontCaption
+            elide: Text.ElideRight
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: dlg.lockedSources.length > 0
+        spacing: Theme.space2
+        TextField {
+            id: passcode
+            Layout.fillWidth: true
+            iconName: "key"
+            placeholderText: qsTr("这个分享需要提取码")
+            onAccepted: dlg.applyPasscode()
+        }
+        Button { text: qsTr("验证"); enabled: passcode.text.trim() !== ""; onClicked: dlg.applyPasscode() }
     }
 
     RowLayout {
@@ -77,7 +128,8 @@ Dialog {
             iconName: "folder"
             placeholderText: qsTr("保存到")
         }
-        Button { text: qsTr("浏览…"); iconName: "folder-open"; onClicked: folderDialog.open() }
+        Button { text: qsTr("浏览…"); iconName: "folder-open"
+                 onClicked: picker.chooseFolder(qsTr("选择保存目录"), dirField.text, p => { if (p) dirField.text = p }) }
     }
 
     RowLayout {
@@ -141,7 +193,8 @@ Dialog {
                         elide: Text.ElideMiddle
                     }
                     Text {
-                        text: modelData.error || Fmt.bytes(modelData.size, HxUtil.formatBytes)
+                        text: modelData.error || (modelData.fileCount > 1 ? qsTr("%1 项 · ").arg(modelData.fileCount) : "")
+                              + Fmt.bytes(modelData.size, HxUtil.formatBytes)
                         color: Theme.mutedForeground
                         font.pixelSize: Theme.fontSmall
                         font.features: { "tnum": 1 }
@@ -168,13 +221,16 @@ Dialog {
         }
     }
 
-    FolderDialog {
-        id: folderDialog
-        currentFolder: "file://" + dirField.text
-        onAccepted: dirField.text = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))
+    function addTorrentFiles(paths) {
+        if (!paths) return
+        const head = editor.text.trim()
+        editor.text = (head ? head + "\n" : "") + paths
     }
 
     buttons: [
+        Button { text: qsTr("打开种子…"); iconName: "magnet"
+                 onClicked: picker.openFiles(qsTr("打开种子文件"), "", [{ name: qsTr("种子文件"), patterns: ["*.torrent"] }],
+                                             true, dlg.addTorrentFiles) },
         Button { text: qsTr("取消"); onClicked: dlg.close() },
         Button {
             kind: "primary"

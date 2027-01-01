@@ -135,7 +135,7 @@ void TaskManagerImpl::startJob(Task &t)
             return;
         }
         JobContext ctx{s.id, s.spec, t.rec.resume, &m_bandwidth,
-                       QDir(s.spec.saveDir).filePath(QStringLiteral(".hxidm/%1").arg(s.id.value))};
+                       QDir(s.spec.saveDir).filePath(QStringLiteral(".hxidm/%1").arg(s.id.value)), &m_registry};
         std::unique_ptr<Job> job = engine->createJob(ctx);
         if (!job) {
             failTask(t, {TaskError::Kind::Protocol, QStringLiteral("%1 refused the task").arg(engine->id()), false});
@@ -171,6 +171,8 @@ void TaskManagerImpl::dropJob(Task &t)
 void TaskManagerImpl::failTask(Task &t, TaskError error)
 {
     t.snap().error = error;
+    if (t.job)
+        t.snap().progress = t.job->progress();   // the step it failed in stays on the row
     dropJob(t);
     if (!fire(t, StateEvent::Fail))
         return;

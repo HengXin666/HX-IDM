@@ -1,0 +1,18 @@
+# HX-IDM resident in the background (tray, browser hooks, REST API); the window opens on demand.
+# packaging/install-appimage.sh installs it to ~/.config/systemd/user and enables it (starts it only with --start).
+[Unit]
+Description=HX-IDM (下载器)
+PartOf=graphical-session.target
+After=graphical-session.target plasma-plasmashell.service
+Requisite=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/home/hx/Apps/HX-IDM.AppImage --start-hidden
+Restart=on-failure
+RestartSec=3
+Slice=app.slice
+MemoryHigh=150M
+
+[Install]
+WantedBy=graphical-session.target

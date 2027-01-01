@@ -18,7 +18,7 @@ function categoryIcon(c) {
 }
 
 function engineText(e) {
-    return ({ http: "HTTP", bt: "BitTorrent", hls: "HLS", dash: "DASH", ftp: "FTP" })[e] || e
+    return ({ http: "HTTP", bt: "BitTorrent", hls: "HLS", dash: "DASH", ftp: "FTP", "plugin.quark": qsTr("夸克网盘") })[e] || e
 }
 
 function bytes(n, formatBytes) {

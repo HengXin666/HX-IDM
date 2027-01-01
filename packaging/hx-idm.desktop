@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=HX-IDM
+GenericName=下载器
+GenericName[en]=Download Manager
+Comment=HTTP / BT / 磁力 / 流媒体 下载管理器
+Exec=/home/hx/Apps/HX-IDM.AppImage %U
+TryExec=/home/hx/Apps/HX-IDM.AppImage
+Icon=hx-idm
+Terminal=false
+Categories=Network;FileTransfer;P2P;Qt;
+Keywords=download;torrent;magnet;bt;下载;磁力;种子;
+StartupWMClass=hxidm
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;

@@ -8,9 +8,12 @@
 //                                         (QT_QPA_PLATFORM=offscreen works; motion is reduced for final states;
 //                                         without --demo the real core runs on a scratch data dir)
 //   hxidm --native-messaging             browser native messaging host (also Chrome / Firefox launch args):
-//                                         forwards to the running app's REST API (api/port, api/token)
+//                                         hands downloads to the running app (started hidden when none runs),
+//                                         the REST API (api/port, api/token) only as a fallback
 #include "AppController.h"
+#include "ImEnv.h"
 #include "DemoTaskManager.h"
+#include "NativeBridge.h"
 #include "Screenshooter.h"
 #include "SingleInstance.h"
 #include "TrayController.h"
@@ -24,6 +27,7 @@
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QIcon>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
@@ -33,7 +37,8 @@
 using namespace hxidm::app;
 
 namespace {
-// Before any GUI: the browser talks to this process over stdin / stdout only.
+// Before any GUI: the browser talks to this process over stdin / stdout only. Downloads go to the running app over
+// its SingleInstance socket (the app is started hidden when none runs), the REST API only when that fails.
 int runNativeHost(int argc, char *argv[])
 {
     QCoreApplication host(argc, argv);
@@ -41,8 +46,17 @@ int runNativeHost(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("HX"));
     const AppSettings settings;
     const QUrl base(QStringLiteral("http://127.0.0.1:%1").arg(settings.value(QStringLiteral("api/port")).toUInt()));
-    return hxidm::api::runNativeMessagingHost(
-        hxidm::api::ApiClient(base, settings.value(QStringLiteral("api/token")).toString()));
+    const hxidm::api::ApiClient client(base, settings.value(QStringLiteral("api/token")).toString());
+    const QString instance = SingleInstance::serverName();
+    NativeBridgeDeps deps{.deliver = [instance](const InstanceRequest &r) { return SingleInstance::send(instance, r); },
+                          .launch = launchResidentApp};
+    if (settings.value(QStringLiteral("api/enabled")).toBool())
+        deps.rest = hxidm::api::restForwardingHandler(client);
+    QFile in, out;
+    if (!in.open(stdin, QIODevice::ReadOnly | QIODevice::Unbuffered)
+        || !out.open(stdout, QIODevice::WriteOnly | QIODevice::Unbuffered))
+        return 1;
+    return hxidm::api::runNativeHost(in, out, nativeBridgeHandler(std::move(deps)));
 }
 
 bool hasArg(const QStringList &args, QLatin1StringView name)
@@ -133,8 +147,19 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    // text fields get the compositor's input method over Wayland text-input (fcitx plugin as fallback), never X11
+    const hxidm::ImEnvDecision ime = hxidm::applyImEnvironment();
     QApplication app(argc, argv);
+    // the platform is chosen: downloads' "open" commands pick their own
+    for (const auto &[name, value] : ime.set)
+        if (name == "QT_QPA_PLATFORM")
+            qunsetenv(name.constData());
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("hx-idm"));   // Wayland maps the window to hx-idm.desktop's icon
+    QIcon appIcon;
+    for (int size : {16, 22, 24, 32, 48, 64, 128, 256, 512})
+        appIcon.addFile(QStringLiteral(":/icons/hx-idm-%1.png").arg(size), QSize(size, size));
+    QApplication::setWindowIcon(appIcon);
 
     QCommandLineParser cli;
     cli.addHelpOption();
@@ -183,6 +208,9 @@ int main(int argc, char *argv[])
     };
     syncPlugins();
     QObject::connect(runtime.get(), &AppRuntime::pluginsChanged, &controller, syncPlugins, Qt::QueuedConnection);
+    controller.upstreamList().setSource(runtime->upstreams());
+    QObject::connect(runtime.get(), &AppRuntime::upstreamsChanged, &controller,
+                     [&controller] { controller.upstreamList().refresh(); });
 
     if (auto *demo = qobject_cast<DemoTaskManager *>(&runtime->tasks()); demo && shooting) {
         demo->setRunning(false);           // a still world: every shot shows the same numbers
@@ -202,11 +230,14 @@ int main(int argc, char *argv[])
               {.shooting = shooting, .trayAvailable = trayAvailable, .backgroundWithoutTray = cli.isSet(hiddenOpt),
                .startTheme = cli.value(themeOpt)});
     QObject::connect(&ui, &UiHost::loadFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    // The speed sampler serves whoever shows it: the window, or the tray glyph while the window is gone.
+    // The speed sampler serves whoever shows it: the window, or the tray tooltip / progress ring while the window is gone.
     controller.setSpeedShown(trayAvailable);
     QObject::connect(&ui, &UiHost::shownChanged, &controller,
                      [&controller, trayAvailable](bool shown) { controller.setSpeedShown(shown || trayAvailable); });
     TrayController tray(&controller, settings.get(), &ui);
+    // 解析插件 upstream checks: in the background only while the window exists (none in scratch runs).
+    if (!scratchRun)
+        QObject::connect(&ui, &UiHost::shownChanged, runtime.get(), &AppRuntime::setUpstreamChecksActive);
 
     if (recreating)
         return recreateCheck(ui, std::max(2, cli.value(recreateOpt).toInt()));
@@ -221,6 +252,7 @@ int main(int argc, char *argv[])
         QObject::connect(&instance, &SingleInstance::received, &ui, [&](const InstanceRequest &req) {
             if (!req.urls.isEmpty())
                 controller.add(req.urls.join(QLatin1Char('\n')), {}, {}, {});
+            addHandedOffTasks(runtime->tasks(), req.tasks);   // from the browser extension, via --native-messaging
             if (req.hide)
                 ui.sendToBackground();
             else if (req.show)

@@ -1,3 +1,6 @@
 {
-  "menuSend": { "message": "Download with HX-IDM" }
+  "extName": { "message": "HX-IDM" },
+  "extDescription": { "message": "Send browser downloads, links, magnet links and sniffed media to HX-IDM." },
+  "menuSend": { "message": "Download with HX-IDM" },
+  "menuAll": { "message": "Download all links with HX-IDM" }
 }

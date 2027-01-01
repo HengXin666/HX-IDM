@@ -4,6 +4,7 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QUrl>
 
 using namespace hxidm;
 
@@ -15,7 +16,8 @@ int main(int argc, char **argv)
 
     QCommandLineParser p;
     p.setApplicationDescription(QStringLiteral(
-        "HX-IDM command line client.\n\nCommands:\n  ping\n  add <url...> [--out NAME] [--dir DIR] [--queue Q]\n"
+        "HX-IDM command line client.\n\nCommands:\n  ping\n  add <url...> [--out NAME] [--dir DIR] [--queue Q] [--passcode CODE]\n"
+        "      a netdisk share link (https://pan.quark.cn/s/...) goes to its plugin; --passcode adds ?pwd=CODE\n"
         "  list [--json]\n  pause <id>\n  resume <id>\n  remove <id> [--delete-files]"));
     p.addHelpOption();
     p.addVersionOption();
@@ -24,8 +26,10 @@ int main(int argc, char **argv)
     const QCommandLineOption out(QStringLiteral("out"), QStringLiteral("File name for add."), QStringLiteral("name"));
     const QCommandLineOption dir(QStringLiteral("dir"), QStringLiteral("Save directory for add."), QStringLiteral("dir"));
     const QCommandLineOption queue(QStringLiteral("queue"), QStringLiteral("Queue for add."), QStringLiteral("queue"));
+    const QCommandLineOption passcode(QStringLiteral("passcode"), QStringLiteral("add: share extraction code (提取码)."),
+                                      QStringLiteral("code"));
     const QCommandLineOption del(QStringLiteral("delete-files"), QStringLiteral("remove: also delete files."));
-    p.addOptions({json, url, out, dir, queue, del});
+    p.addOptions({json, url, out, dir, queue, passcode, del});
     p.addPositionalArgument(QStringLiteral("command"), QStringLiteral("ping | add | list | pause | resume | remove"));
     p.process(app);
 
@@ -38,7 +42,11 @@ int main(int argc, char **argv)
     api::ApiClient env = api::ApiClient::fromEnvironment();
     const api::ApiClient client = p.isSet(url) ? api::ApiClient(QUrl(p.value(url)), qEnvironmentVariable("HXIDM_TOKEN")) : env;
     const QString cmd = args.first();
-    const QStringList rest = args.mid(1);
+    QStringList rest = args.mid(1);
+    if (cmd == QLatin1String("add") && p.isSet(passcode))
+        for (QString &u : rest)
+            if (!u.contains(QLatin1String("pwd=")) && !u.contains(QLatin1String("passcode=")))
+                u += (u.contains(u'?') ? u'&' : u'?') + QStringLiteral("pwd=") + QString::fromLatin1(QUrl::toPercentEncoding(p.value(passcode)));
     const bool asJson = p.isSet(json);
 
     if (cmd == QLatin1String("ping"))

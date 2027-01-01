@@ -1,6 +1,7 @@
 #include "plugin/jsplugin.h"
 
 #include "plugin/jsconvert.h"
+#include "plugin/upstreamjson.h"
 
 namespace hxidm::plugin {
 
@@ -121,6 +122,19 @@ QList<Resolver *> JsPlugin::resolvers()
 QList<Accelerator *> JsPlugin::accelerators()
 {
     return m_accelerator ? QList<Accelerator *>{m_accelerator.get()} : QList<Accelerator *>{};
+}
+
+std::optional<QFuture<UpstreamStatus>> JsPlugin::probeUpstream(const QString &upstreamId)
+{
+    if (!m_runtime || !m_runtime->exports(QStringLiteral("probe")))
+        return std::nullopt;
+    return m_runtime->call(QStringLiteral("probe"), {upstreamId}).then([](const CallResult &r) {
+        if (r.ok)
+            return upstreamStatusFromJson(r.value);
+        UpstreamStatus s;
+        s.error = QStringLiteral("probe() failed: %1").arg(r.error);
+        return s;
+    });
 }
 
 QList<Hook *> JsPlugin::hooks()

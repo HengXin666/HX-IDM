@@ -224,6 +224,9 @@ Page {
         text: qsTr("%1 个任务: 名称、链接、大小, 用制表符分隔").arg(ids.length)
         iconName: "file-down"
         acceptText: qsTr("导出")
+        browseText: qsTr("浏览…")
+        onBrowse: picker.saveFile(qsTr("导出 TXT"), value, [{ name: qsTr("文本文件"), patterns: ["*.txt"] }],
+                                  p => { if (p) value = p })
         onAccepted: v => {
             const n = app.exportTxt(ids, v)
             page.toast(n >= 0 ? qsTr("已导出 %1 个任务").arg(n) : qsTr("无法写入 %1").arg(v), n >= 0 ? "success" : "error")

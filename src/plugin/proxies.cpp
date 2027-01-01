@@ -43,4 +43,21 @@ std::unique_ptr<Job> EngineProxy::createJob(const JobContext &ctx)
     return with(std::unique_ptr<Job>{}, [&](Engine *e) { return e->createJob(ctx); });
 }
 
+QFuture<SourceInfo> EngineProxy::inspect(const TaskSpec &spec)
+{
+    return with(QtFuture::makeReadyValueFuture(SourceInfo{}), [&](Engine *e) { return e->inspect(spec); });
+}
+
+QList<TaskAction> EngineProxy::actions(const TaskSnapshot &task) const
+{
+    return with(QList<TaskAction>{}, [&](Engine *e) { return e->actions(task); });
+}
+
+QFuture<TaskActionResult> EngineProxy::runAction(const TaskSnapshot &task, const QString &actionId,
+                                                 const QVariantMap &args)
+{
+    const TaskActionResult disabled{false, QStringLiteral("plugin disabled"), false};
+    return with(QtFuture::makeReadyValueFuture(disabled), [&](Engine *e) { return e->runAction(task, actionId, args); });
+}
+
 } // namespace hxidm::plugin

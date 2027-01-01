@@ -2,6 +2,7 @@
 
 #include "AppController.h"
 #include "AppSettings.h"
+#include "FilePicker.h"
 
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -31,6 +32,7 @@ bool UiHost::create()
 {
     engine_ = std::make_unique<QQmlApplicationEngine>();
     engine_->rootContext()->setContextProperty(QStringLiteral("app"), app_);
+    engine_->rootContext()->setContextProperty(QStringLiteral("picker"), new FilePicker(engine_.get()));
     engine_->setInitialProperties({{QStringLiteral("shooting"), options_.shooting},
                                    {QStringLiteral("trayAvailable"), options_.trayAvailable},
                                    {QStringLiteral("startTheme"), options_.startTheme}});
@@ -56,6 +58,28 @@ void UiHost::showOrCreateWindow()
         window_->show();
     window_->raise();
     window_->requestActivate();
+}
+
+void UiHost::toggleWindow()
+{
+    if (window_ && window_->isVisible() && window_->visibility() != QWindow::Minimized && window_->isActive())
+        sendToBackground();
+    else
+        showOrCreateWindow();
+}
+
+void UiHost::openNewDownload(const QString &text)
+{
+    showOrCreateWindow();
+    if (window_)
+        QMetaObject::invokeMethod(window_, "newDownload", Q_ARG(QVariant, text));
+}
+
+void UiHost::openView(const QString &view)
+{
+    showOrCreateWindow();
+    if (window_)
+        QMetaObject::invokeMethod(window_, "showView", Q_ARG(QVariant, view));
 }
 
 void UiHost::sendToBackground()

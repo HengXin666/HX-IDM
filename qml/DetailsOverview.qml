@@ -7,6 +7,8 @@ import "Fmt.js" as Fmt
 Flickable {
     id: view
     property var t: ({})
+    // What the task's engine offers now (a netdisk share: 输入提取码, 清理网盘残留, 命名并解压).
+    readonly property var actions: view.t.id ? app.taskActions(view.t.id) : []
     clip: true
     contentHeight: col.implicitHeight
     boundsBehavior: Flickable.StopAtBounds
@@ -30,6 +32,8 @@ Flickable {
             columns: view.width > 640 ? 2 : 1
             columnSpacing: Theme.space6
             rowSpacing: 0
+            KeyValueRow { Layout.fillWidth: true; Layout.columnSpan: 2; visible: (view.t.stage || "") !== ""
+                          key: qsTr("当前步骤"); value: view.t.stage || "" }
             KeyValueRow { Layout.fillWidth: true; key: qsTr("大小"); value: Fmt.bytes(view.t.total === undefined ? -1 : view.t.total, HxUtil.formatBytes) }
             KeyValueRow { Layout.fillWidth: true; key: qsTr("已下载")
                           value: HxUtil.formatBytes(view.t.done || 0) + "  (" + Math.floor((view.t.progress || 0) * 1000) / 10 + "%)" }
@@ -47,6 +51,23 @@ Flickable {
                           mono: true; copyable: true }
         }
 
+        Flow {
+            Layout.fillWidth: true
+            visible: view.actions.length > 0
+            spacing: Theme.space2
+            Repeater {
+                model: view.actions
+                Button {
+                    required property var modelData
+                    size: "sm"
+                    kind: modelData.suggested ? "primary" : "secondary"
+                    text: modelData.label
+                    tip: modelData.hint
+                    onClicked: actionDialog.openFor(view.t.id, modelData)
+                }
+            }
+        }
+
         Banner {
             Layout.fillWidth: true
             visible: (view.t.error || "") !== ""
@@ -55,4 +76,6 @@ Flickable {
             text: view.t.error || ""
         }
     }
+
+    TaskActionDialog { id: actionDialog }
 }

@@ -1,3 +1,4 @@
+const ext = globalThis.browser || globalThis.chrome;
 const list = document.getElementById("media");
 const empty = document.getElementById("empty");
 const enabled = document.getElementById("enabled");
@@ -20,7 +21,7 @@ function row(item) {
   button.textContent = "下载";
   button.addEventListener("click", async () => {
     button.disabled = true;
-    const ok = await chrome.runtime.sendMessage({ type: "send", url: item.url, referer: item.referer });
+    const ok = await ext.runtime.sendMessage({ type: "send", url: item.url, referer: item.referer });
     button.textContent = ok ? "已发送" : "失败";
   });
   li.append(label, button);
@@ -28,17 +29,17 @@ function row(item) {
 }
 
 async function load() {
-  const { enabled: on = true } = await chrome.storage.local.get("enabled");
+  const { enabled: on = true } = await ext.storage.local.get("enabled");
   enabled.checked = on;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const media = tab ? await chrome.runtime.sendMessage({ type: "media", tabId: tab.id }) : [];
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  const media = tab ? await ext.runtime.sendMessage({ type: "media", tabId: tab.id }) : [];
   list.replaceChildren(...media.map(row));
   empty.hidden = media.length > 0;
 }
 
-enabled.addEventListener("change", () => chrome.storage.local.set({ enabled: enabled.checked }));
+enabled.addEventListener("change", () => ext.storage.local.set({ enabled: enabled.checked }));
 document.getElementById("options").addEventListener("click", (e) => {
   e.preventDefault();
-  chrome.runtime.openOptionsPage();
+  ext.runtime.openOptionsPage();
 });
 load();

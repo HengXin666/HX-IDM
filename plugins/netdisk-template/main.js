@@ -44,3 +44,13 @@ function* resolve(url, headers) {
     return { items: [], needsLogin: !!e.login, error: e.message };
   }
 }
+
+// 上游健康检查 (插件页的状态点). 没有 cookie 时不发请求, 直接报需登录; 检查要便宜: 一个账号信息接口就够.
+function* probe(upstreamId) {
+  const cookie = hx.cookies('pan.example.com') || hx.settings.cookie;
+  if (!cookie) return { health: 'needs-login', error: '没有登录 Cookie' };
+  const res = yield hx.fetch(hx.settings.apiBase + '/api/user', { headers: { Cookie: cookie } });
+  if (res.status === 401 || res.status === 403) return { health: 'needs-login', error: 'cookie 失效' };
+  if (res.status === 429) return 'rate-limited';
+  return res.ok ? 'ok' : { health: 'down', error: 'HTTP ' + res.status };
+}

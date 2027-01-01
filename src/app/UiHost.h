@@ -40,6 +40,12 @@ public slots:
     void showOrCreateWindow();
     // Hides the window and destroys the engine on the next event-loop turn (safe from inside a QML handler).
     void sendToBackground();
+    // The tray's left click: hides a window that has focus, otherwise shows and raises it.
+    void toggleWindow();
+    // Shows the window with the new-download dialog open on `text` (may be empty).
+    void openNewDownload(const QString &text);
+    // Shows the window on a sidebar view: tasks | rss | plugins | settings.
+    void openView(const QString &view);
 
 signals:
     void shownChanged(bool shown);

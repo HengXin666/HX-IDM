@@ -8,11 +8,15 @@ qt_add_library(hxidm_appmodels STATIC
     TaskFormat.h TaskFormat.cpp
     DemoTaskManager.h DemoTaskManager.cpp DemoTaskSeed.cpp
     DemoServices.h DemoServices.cpp
-    AppController.h AppController.cpp
+    AppController.h AppController.cpp AppControllerActions.cpp
+    ShareText.h ShareText.cpp
     AppSettings.h AppSettings.cpp
     PluginListModel.h PluginListModel.cpp
+    UpstreamListModel.h UpstreamListModel.cpp
     RssBridge.h RssBridge.cpp
     SingleInstance.h SingleInstance.cpp
+    TrayIcon.h TrayIcon.cpp
+    TrayPresenter.h TrayPresenter.cpp
 )
 target_include_directories(hxidm_appmodels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(hxidm_appmodels PUBLIC hxidm::contract hxidm_rss Qt6::Core Qt6::Gui Qt6::Network)
@@ -26,10 +30,21 @@ qt_add_library(hxidm_wiring STATIC wiring.h wiring.cpp wiringparts.h wiringparts
 target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http hxidm_bt hxidm_media
     hxidm_plugin hxidm_hooks hxidm_rss hxidm_api hxidm_island)
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
-add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_js_plugins)
+add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_quark hxidm_js_plugins)
+
+# NativeBridge: `hxidm --native-messaging` hands browser downloads to the running app (SingleInstance, then REST).
+qt_add_library(hxidm_nativebridge STATIC NativeBridge.h NativeBridge.cpp)
+target_link_libraries(hxidm_nativebridge PUBLIC hxidm_appmodels hxidm_api)
+
+# FilePicker: every file / folder pick goes through the xdg portal (HX-Erabu), then hx-pick, then Qt's dialog.
+find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Qml)
+qt_add_library(hxidm_filepicker STATIC PickRequest.h PortalFileChooser.h PortalFileChooser.cpp FilePicker.h FilePicker.cpp)
+target_include_directories(hxidm_filepicker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(hxidm_filepicker PUBLIC Qt6::Core Qt6::DBus Qt6::Qml Qt6::Widgets)
 
 qt_add_executable(hxidm
     main.cpp
+    ImEnv.h ImEnv.cpp
     TrayController.h TrayController.cpp
     UiHost.h UiHost.cpp
     Screenshooter.h Screenshooter.cpp
@@ -47,19 +62,54 @@ qt_add_qml_module(hxidm
     VERSION 1.0
     QML_FILES ${_qml_files}
 )
-target_link_libraries(hxidm PRIVATE hxidm_wiring Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
+# The window icon: the hand-made PNGs per size from packaging/icons (small sizes are tighter crops).
+set(_icon_files)
+foreach(size 16 22 24 32 48 64 128 256 512)
+    list(APPEND _icon_files ${CMAKE_SOURCE_DIR}/packaging/icons/hx-idm-${size}.png)
+endforeach()
+qt_add_resources(hxidm "hxidm_icons" PREFIX "/icons" BASE ${CMAKE_SOURCE_DIR}/packaging/icons FILES ${_icon_files})
+target_link_libraries(hxidm PRIVATE hxidm_wiring hxidm_nativebridge hxidm_filepicker Qt6::Widgets Qt6::Quick Qt6::QuickControls2)
 hxui_link(hxidm)
 
 if(HXIDM_BUILD_TESTS)
+    # the input method environment: Wayland text-input first, the requested module as fallback, never xcb
+    qt_add_executable(tst_imenv tests/tst_imenv.cpp ImEnv.cpp)
+    target_include_directories(tst_imenv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(tst_imenv PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME imenv COMMAND tst_imenv)
+
     qt_add_executable(tst_appmodels tests/tst_appmodels.cpp)
     target_link_libraries(tst_appmodels PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_models COMMAND tst_appmodels)
     set_tests_properties(app_models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    qt_add_executable(tst_upstreammodel tests/tst_upstreammodel.cpp)
+    target_link_libraries(tst_upstreammodel PRIVATE hxidm_appmodels Qt6::Test)
+    add_test(NAME app_upstream_model COMMAND tst_upstreammodel)
+
+    qt_add_executable(tst_tray tests/tst_tray.cpp)
+    target_link_libraries(tst_tray PRIVATE hxidm_appmodels Qt6::Test)
+    target_compile_definitions(tst_tray PRIVATE HXIDM_ICON_DIR="${CMAKE_SOURCE_DIR}/packaging/icons")
+    add_test(NAME app_tray COMMAND tst_tray)
+    set_tests_properties(app_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
     qt_add_executable(tst_singleinstance tests/tst_singleinstance.cpp)
     target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_single_instance COMMAND tst_singleinstance)
     set_tests_properties(app_single_instance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+    # The native messaging host end to end: framed stdin/stdout -> NativeBridge -> a real SingleInstance socket.
+    qt_add_executable(tst_nativebridge tests/tst_nativebridge.cpp)
+    target_link_libraries(tst_nativebridge PRIVATE hxidm_nativebridge Qt6::Test)
+    add_test(NAME app_native_bridge COMMAND tst_nativebridge)
+    set_tests_properties(app_native_bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+    # FilePicker against a fake org.freedesktop.portal.Desktop on a private session bus.
+    find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    qt_add_executable(tst_filepicker tests/tst_filepicker.cpp)
+    target_link_libraries(tst_filepicker PRIVATE hxidm_filepicker Qt6::Test)
+    add_test(NAME app_file_picker COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:tst_filepicker>)
+    set_tests_properties(app_file_picker PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
     # The whole UI built and torn down 4 times on the real core (scratch dirs): no window left, no RSS growth.
     add_test(NAME app_ui_recreate COMMAND hxidm --recreate-check 4)
