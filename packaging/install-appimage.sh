@@ -7,7 +7,11 @@
 #   ~/.config/systemd/user/hx-idm.service                      resident unit (--start-hidden), enabled, not started
 #   ~/.local/share/hx-idm/native-host                          browser native messaging host: the AppImage in
 #                                                              --native-messaging mode (starts HX-IDM when needed)
-#   ~/.mozilla/native-messaging-hosts/org.hx.idm.json          Firefox host manifest (extension hx-idm@hengxin666)
+#   ~/.mozilla/native-messaging-hosts/org.hx.idm.json          Firefox host manifest (extension hx-idm@hengxin666);
+#                                                              an XDG Firefox (profile in ~/.config/mozilla, no ~/.mozilla)
+#                                                              gets ~/.config/mozilla/native-messaging-hosts instead, read
+#                                                              by Firefox 164+; ~/.mozilla is never created for it, since
+#                                                              a bare ~/.mozilla moves Firefox back to the legacy profile root
 #   ~/.config/{chromium,google-chrome,microsoft-edge}/NativeMessagingHosts/org.hx.idm.json
 #                                                              only with HXIDM_CHROMIUM_EXTENSION_ID, for installed browsers
 # Usage: packaging/install-appimage.sh [--start] [--default-handler] [HX-IDM-<ver>-x86_64.AppImage]
@@ -155,7 +159,15 @@ native_manifest() { # native_manifest <allowed key> <allowed value> <dest dir>
     put "${tmp}/${NATIVE_HOST}.json" "$3/${NATIVE_HOST}.json" 0644
     log "  $3/${NATIVE_HOST}.json"
 }
-native_manifest allowed_extensions "${FIREFOX_EXTENSION_ID}" "${HOME}/.mozilla/native-messaging-hosts"
+# Firefox 147+ keeps a new profile in $XDG_CONFIG_HOME/mozilla and reads host manifests there only from 164 on
+# (bug 2005167); creating ~/.mozilla for it would switch Firefox back to the legacy profile root, so it is left alone
+firefox_xdg=0
+if [[ ! -d "${HOME}/.mozilla" && -f "${CONFIG_HOME}/mozilla/firefox/profiles.ini" ]]; then
+    firefox_xdg=1
+    native_manifest allowed_extensions "${FIREFOX_EXTENSION_ID}" "${CONFIG_HOME}/mozilla/native-messaging-hosts"
+else
+    native_manifest allowed_extensions "${FIREFOX_EXTENSION_ID}" "${HOME}/.mozilla/native-messaging-hosts"
+fi
 if [[ -n "${CHROMIUM_EXTENSION_ID}" ]]; then
     [[ "${CHROMIUM_EXTENSION_ID}" =~ ^[a-p]{32}$ ]] || die "HXIDM_CHROMIUM_EXTENSION_ID is not a Chromium extension id"
     for b in chromium google-chrome microsoft-edge; do
@@ -177,5 +189,13 @@ if [[ ${default_handler} == 1 ]]; then
         log "default for ${t}: ${DESKTOP_ID}"
         xdg-mime default "${DESKTOP_ID}" "${t}"
     done
+fi
+if [[ ${firefox_xdg} == 1 ]] && ! grep -qs "${NATIVE_LAUNCHER}" /usr/lib/mozilla/native-messaging-hosts/${NATIVE_HOST}.json; then
+    ff="$(firefox --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+    if [[ -z "${ff}" || "${ff}" -lt 164 ]]; then
+        echo "note: Firefox ${ff:-?} with an XDG profile reads host manifests only from ~/.mozilla (which would hide" >&2
+        echo "      the profile) or the system directory; until Firefox 164, register it there once with:" >&2
+        echo "      sudo install -Dm644 ${CONFIG_HOME}/mozilla/native-messaging-hosts/${NATIVE_HOST}.json /usr/lib/mozilla/native-messaging-hosts/${NATIVE_HOST}.json" >&2
+    fi
 fi
 echo "installed ${DEST} ($(cat "${ext}/hx-idm-bundle.txt" 2>/dev/null || echo 'version unknown'))"
