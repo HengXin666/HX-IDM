@@ -55,6 +55,14 @@ inline constexpr auto kPage = R"(<!doctype html><html><head><title>Demo &amp; Pa
 <script>var cfg = {"url":"https:\/\/cdn.example.com\/live\/stream.m3u8?token=1"};</script>
 </body></html>)";
 
+// qfile.qq.com/q/<code> as the server renders it: file names in title attributes and spans, no media links
+inline constexpr auto kFileListPage = R"(<!doctype html><html><head><title>工厂视频｜QQ闪传</title></head><body>
+<div class="file-item-name" title="VID_20261102_145945.mp4"><span class="pre-name">VID_20261102_1459</span>
+<span class="suffix-name">45.mp4</span></div>
+<div class="file-item-name" title='lv_0_20261028153959.mp4'></div>
+<script>window.__DATA__ = {"files":[{"name":"VID_20261105_111704.mp4"}]};</script>
+</body></html>)";
+
 inline constexpr auto kShareList = R"({"files":[{"fid":7,"name":"movie.mkv","size":1234}]})";
 inline constexpr auto kShareDownload =
     R"({"url":"https://dl.example.com/movie.mkv?sig=x","backups":["https://dl2.example.com/movie.mkv"],"expires":99})";

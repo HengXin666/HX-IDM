@@ -89,6 +89,31 @@ private slots:
         QCOMPARE(server.requests.last().headers.value("x-test"), QByteArray("1"));
     }
 
+    // The sniffer matches every page, qfile shares too, and its folder sorts first: it must go after site
+    // resolvers, and a file name in a title is not a link (#28: every file of a share failed with HTTP 404)
+    void siteResolverRunsBeforeSniffer()
+    {
+        QStringList ids;
+        for (Resolver *r : registry.resolversFor(QUrl("https://qfile.qq.com/q/aKzJTjvody")))
+            ids << r->id();
+        QCOMPARE(ids, (QStringList{"hx.qq-flash-transfer", "hx.generic-media-sniffer"}));
+
+        QVERIFY(host->setEnabled("hx.qq-flash-transfer", false));   // toggling keeps the order
+        QVERIFY(host->setEnabled("hx.qq-flash-transfer", true));
+        QVERIFY(host->reload("hx.generic-media-sniffer"));
+        ids.clear();
+        for (Resolver *r : registry.resolversFor(QUrl("https://qfile.qq.com/q/aKzJTjvody")))
+            ids << r->id();
+        QCOMPARE(ids, (QStringList{"hx.qq-flash-transfer", "hx.generic-media-sniffer"}));
+
+        server.route("/q/aKzJTjvody", {200, "text/html; charset=utf-8", kFileListPage, {}});
+        Resolver *sniffer = resolverFor(server.url("/q/aKzJTjvody"), "hx.generic-media-sniffer");
+        QVERIFY(sniffer);
+        const ResolveResult res = await(sniffer->resolve(QUrl(server.url("/q/aKzJTjvody")), {}));
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QVERIFY2(res.items.isEmpty(), qPrintable(res.items.value(0).url));
+    }
+
     void netdiskAsksForLoginThenResolves()
     {
         const QString share = QStringLiteral("https://pan.example.com/s/abc?pwd=k9");
