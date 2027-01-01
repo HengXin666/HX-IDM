@@ -1,5 +1,7 @@
 #include "plugin/jsmanifest.h"
 
+#include "plugin/upstreamjson.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -82,6 +84,11 @@ std::variant<JsManifest, QString> parseJsManifest(const QString &pluginDir)
             return QStringLiteral("manifest.json: bad match regex \"%1\": %2").arg(pattern, re.errorString());
         m.matches << re;
     }
+
+    auto upstreams = parseUpstreams(o.value(QLatin1String("upstreams")));
+    if (auto *error = std::get_if<QString>(&upstreams))
+        return QStringLiteral("manifest.json: %1").arg(*error);
+    m.upstreams = std::get<QList<Upstream>>(std::move(upstreams));
 
     const QString main = o.value(QLatin1String("main")).toString(QStringLiteral("main.js"));
     m.mainScript = QFileInfo(dir.filePath(main)).absoluteFilePath();

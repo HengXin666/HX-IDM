@@ -13,3 +13,9 @@ target_compile_definitions(tst_quark PRIVATE HXIDM_BUILT_PLUGINS="${HXIDM_PLUGIN
 add_dependencies(tst_quark hxidm_quark)
 add_test(NAME plugin.quark COMMAND tst_quark)
 set_tests_properties(plugin.quark PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(tst_upstreams tst_upstreams.cpp testhttpserver.h testregistry.h testdata.h testupstreams.h)
+target_link_libraries(tst_upstreams PRIVATE hxidm_plugin Qt6::Test Qt6::Network)
+target_compile_definitions(tst_upstreams PRIVATE HXIDM_SOURCE_PLUGINS="${PROJECT_SOURCE_DIR}/plugins")
+add_test(NAME plugin.upstreams COMMAND tst_upstreams)
+set_tests_properties(plugin.upstreams PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

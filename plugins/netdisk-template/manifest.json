@@ -6,6 +6,10 @@
   "kind": ["resolver"],
   "matches": ["^https?://pan\\.example\\.com/s/[A-Za-z0-9_-]+"],
   "priority": 0,
+  "upstreams": [
+    { "id": "api", "name": "示例网盘官方 API", "url": "https://pan.example.com", "kind": "needs-login",
+      "note": "分享信息和直链都走网盘自己的接口, 需要登录 Cookie" }
+  ],
   "settings": {
     "type": "object",
     "properties": {

@@ -172,6 +172,16 @@ void Api::listPage(const QString &dirFid, int page, QList<DriveItem> acc, Done<Q
     });
 }
 
+void Api::probe(Done<bool> done)
+{
+    const QString path = QStringLiteral("/file/sort?")
+        + query({{"uc_param_str", QString()}, {"pdir_fid", QStringLiteral("0")}, {"_page", QStringLiteral("1")},
+                 {"_size", QStringLiteral("1")}});
+    call(ApiStep::List, path, nullptr, [done = std::move(done)](Result<QJsonObject> r) {
+        done({!r.error, r.error});
+    });
+}
+
 void Api::mkdir(const QString &name, Done<QString> done)
 {
     const QJsonObject body{{QStringLiteral("pdir_fid"), QStringLiteral("0")}, {QStringLiteral("file_name"), name},
