@@ -70,3 +70,14 @@ when started hidden).
   libtorrent's own threads, and QML repaints while the window is shown.
 - The closed RSS (78 MB) stays above started-hidden (36 MB): fonts, the Quick/RHI and HxUi type registries and
   glyph caches Qt keeps once loaded, plus heap that `malloc_trim` cannot return.
+
+## While downloading (#26)
+
+`scripts/measure-download.sh <hxidm> [files] [MiB] [rate] [perf]`: the real app offscreen (window shown, scratch
+HOME / XDG) downloads a share from a local HTTPS nginx (`limit_rate` per connection, 640k = ~30 MiB/s over the 48
+connections of 3 files x 16) through a scratch script resolver, so core runs one MultiJob. Prints CPU % over the
+steady part, s/GiB and RSS samples; `perf` adds a call-graph profile. Results in work/curlwrap-REPORT.md.
+Rules it led to: a list role is built once per change and handed out shared (QML reads the whole role on every
+element access); dataChanged names the roles that moved; a row converts its list roles once (`Fmt.plainList`) and
+groups segments by file in one pass. Budgets: ctest `core.tst_cpu_budget` (core without UI), `app_models`,
+`app_qml_fmt`.
