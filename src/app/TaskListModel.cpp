@@ -24,7 +24,96 @@ QVariant TaskListModel::data(const QModelIndex &index, int role) const
         return {};
     if (role == WaitReasonRole)
         return waitReason(rows_.at(index.row()));
+    if (QVariant *slot = listSlot(index.row(), role)) {
+        if (!slot->isValid())
+            *slot = roleValue(rows_.at(index.row()), role);
+        return *slot;
+    }
     return roleValue(rows_.at(index.row()), role);
+}
+
+QVariant *TaskListModel::listSlot(int row, int role) const
+{
+    if (row < 0 || row >= lists_.size())
+        return nullptr;
+    ListRoles &l = lists_[row];
+    switch (role) {
+    case FilesRole: return &l.files;
+    case SegmentsRole: return &l.segments;
+    case SegmentsLevelsRole: return &l.levels;
+    case MapPartsRole: return &l.parts;
+    default: return nullptr;
+    }
+}
+
+namespace {
+
+bool sameFiles(const QList<FileEntry> &a, const QList<FileEntry> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (qsizetype i = 0; i < a.size(); ++i) {
+        const auto &x = a[i], &y = b[i];
+        if (x.index != y.index || x.path != y.path || x.size != y.size || x.done != y.done || x.wanted != y.wanted
+            || x.priority != y.priority)
+            return false;
+    }
+    return true;
+}
+
+bool sameSegments(const QList<Segment> &a, const QList<Segment> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (qsizetype i = 0; i < a.size(); ++i) {
+        const auto &x = a[i], &y = b[i];
+        if (x.begin != y.begin || x.end != y.end || x.done != y.done || x.worker != y.worker || x.state != y.state
+            || x.speed != y.speed)
+            return false;
+    }
+    return true;
+}
+
+// the file layout segmentsOf maps task offsets with
+bool sameLayout(const QList<FileEntry> &a, const QList<FileEntry> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (qsizetype i = 0; i < a.size(); ++i)
+        if (a[i].size != b[i].size || a[i].wanted != b[i].wanted)
+            return false;
+    return true;
+}
+
+} // namespace
+
+QList<int> TaskListModel::changedRoles(const TaskSnapshot &a, const TaskSnapshot &b)
+{
+    QList<int> out;
+    const bool moved = isTransferring(a.state) != isTransferring(b.state);
+    for (int role = IdRole; role <= SourceHostRole; ++role) {
+        bool changed = false;
+        switch (role) {
+        case FilesRole: changed = moved || !sameFiles(a.files, b.files); break;
+        case SegmentsRole:
+            changed = !sameSegments(a.progress.segments, b.progress.segments) || !sameLayout(a.files, b.files)
+                      || a.engine != b.engine;
+            break;
+        case SegmentsLevelsRole:
+        case MapPartsRole:
+            changed = a.progress.map.cells != b.progress.map.cells || a.progress.map.levels != b.progress.map.levels;
+            break;
+        case WaitReasonRole:
+            changed = a.state != b.state || a.spec.queue != b.spec.queue;
+            break;
+        default: changed = roleValue(a, role) != roleValue(b, role); break;
+        }
+        if (changed)
+            out.append(role);
+    }
+    if (!out.isEmpty() && b.state == TaskState::Queued && !out.contains(int(WaitReasonRole)))
+        out.append(WaitReasonRole);   // a queued row says why it waits; anything about it may change that
+    return out;
 }
 
 // Per file: bytes on disk and a state from them: done | downloading | pending | skipped (unticked).
@@ -201,6 +290,7 @@ void TaskListModel::reload()
 {
     beginResetModel();
     rows_ = tasks_ ? tasks_->tasks() : QList<TaskSnapshot>{};
+    lists_ = QList<ListRoles>(rows_.size());
     endResetModel();
     recount();
     bumpStateRev();
@@ -213,6 +303,7 @@ void TaskListModel::onAdded(TaskId id)
         return;
     beginInsertRows({}, int(rows_.size()), int(rows_.size()));
     rows_.append(*snap);
+    lists_.append(ListRoles{});
     endInsertRows();
     recount();
     bumpStateRev();
@@ -229,8 +320,15 @@ void TaskListModel::onChanged(TaskId id)
     const QString oldQueue = rows_.at(row).spec.queue;
     const bool queueMoved = oldQueue != snap->spec.queue;
     const bool countsMove = stateMoved || queueMoved || categoryOf(rows_.at(row)) != categoryOf(*snap);
+    QList<int> roles = changedRoles(rows_.at(row), *snap);
     rows_[row] = *snap;
-    emit dataChanged(index(row), index(row));
+    for (int role : roles)
+        if (QVariant *slot = listSlot(row, role))
+            *slot = QVariant();
+    if (!roles.isEmpty()) {
+        roles.append(Qt::DisplayRole);   // TaskFilterModel sorts / filters on DisplayRole changes
+        emit dataChanged(index(row), index(row), roles);
+    }
     emit taskUpdated(id.value);
     if (countsMove)
         recount();
@@ -251,6 +349,7 @@ void TaskListModel::onRemoved(TaskId id)
     beginRemoveRows({}, row, row);
     const QString queue = rows_.at(row).spec.queue;
     rows_.removeAt(row);
+    lists_.removeAt(row);
     endRemoveRows();
     recount();
     bumpStateRev();

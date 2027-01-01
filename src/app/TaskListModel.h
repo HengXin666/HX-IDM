@@ -11,6 +11,10 @@
 // counts: { all, downloading, queued, transferring, selecting, completed, paused, failed, "cat:video",
 // "queue:default", ... } for the sidebar. downloading = in progress incl. queued (not selecting); queued = waiting
 // for a slot / schedule; transferring = Downloading + Seeding (the same number as app.activeCount).
+// Progress ticks (4 Hz per running task) emit dataChanged with only the roles whose value changed (plus
+// Qt::DisplayRole, the proxy's sort / filter trigger). The list roles (files, segments, segmentsLevels, mapParts)
+// are built once per change and handed out as the same shared QVariantList: QML reads the whole role again on every
+// element access (files[i]), which made a multi-file row O(segments²) per tick (#26).
 // statesOf(ids) → state keys in id order ("" for a gone id); stateRev bumps when a task's state changes or a task is
 // added / removed, never for progress, so bindings over a selection re-run only then.
 #pragma once
@@ -54,6 +58,8 @@ public:
     QString waitReason(const TaskSnapshot &t) const;
 
     static QVariant roleValue(const TaskSnapshot &t, int role);
+    // Roles whose value differs between two snapshots of one task (WaitReasonRole when queue / state moved).
+    static QList<int> changedRoles(const TaskSnapshot &a, const TaskSnapshot &b);
 
 signals:
     void countsChanged();
@@ -69,8 +75,15 @@ private:
     void bumpStateRev();
     void touchQueued(const QString &queue);   // waitReason of that queue's queued rows (all queues when empty)
 
+    // the list roles of one row, built on first read after a change
+    struct ListRoles {
+        QVariant files, segments, levels, parts;
+    };
+    QVariant *listSlot(int row, int role) const;
+
     QPointer<TaskManager> tasks_;
     QList<TaskSnapshot> rows_;
+    mutable QList<ListRoles> lists_;   // parallel to rows_
     QVariantMap counts_;
     QHash<QString, int> slotsTaken_;   // per queue: tasks holding a slot
     int stateRev_ = 0;
