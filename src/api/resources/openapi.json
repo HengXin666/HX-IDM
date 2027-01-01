@@ -1470,10 +1470,13 @@
       }
      },
      "options": {
-      "type": "object"
+      "type": "object",
+      "description": "Engine options. wantedFiles: [int] file indices to download (default all); variant: \"best\" (default) or an HLS/DASH variant index."
      },
      "autoSelect": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": true,
+      "description": "Default true: all files / best variant, the download starts at once. Set false to choose yourself: the task stops in \"selecting\"; answer with POST /api/v1/tasks/{id}/selection (MCP: download_selection_*)."
      }
     }
    },

@@ -32,6 +32,8 @@ class AppController : public QObject {
     Q_PROPERTY(QVariantList queues READ queues NOTIFY queuesChanged)
     Q_PROPERTY(bool clipboardWatch READ clipboardWatch WRITE setClipboardWatch NOTIFY clipboardWatchChanged)
     Q_PROPERTY(bool demo READ demo CONSTANT)
+    Q_PROPERTY(bool canRelink READ canRelink CONSTANT)
+    Q_PROPERTY(QString executablePath READ executablePath CONSTANT)   // absolute (native host manifests need it)
 public:
     static constexpr int kHistory = 60;   // one sample a second
 
@@ -56,14 +58,19 @@ public:
     bool demo() const { return demo_; }
     QList<TaskSnapshot> snapshots() const { return tm_->tasks(); }
     QString linkOnClipboard() const;   // the clipboard text when it is a link, else empty
+    bool canRelink() const;
+    static QString executablePath();
 
     // One task per non-empty line ("url" or "url out=name"); returns the new ids. options.wantedByLine is a list in
     // line order (non-empty, non-comment lines, as preview orders them): for a line the preview showed as multi-file,
-    // the file indices to download (all of them when the user changed nothing); that task skips the Selecting ask.
-    // A null / missing entry leaves the task to ask for its files (adds that never saw a preview).
+    // the file indices to download (all of them when the user changed nothing); it reaches core as
+    // spec.options.wantedFiles, which core applies itself. A null / missing entry adds the line as is: every file
+    // downloads. options.startPaused: each task is paused right after add (QML need not pause it again).
     Q_INVOKABLE QVariantList add(const QString &batch, const QString &dir, const QString &queue,
                                  const QVariantMap &options);
-    // Resolves names / sizes / torrent files of each line without adding anything; answers with previewReady.
+    // Resolves names / sizes / torrent files of each line without adding anything: previewItemReady(index, item) as
+    // each line resolves, previewReady(items) once all have. item: { source, name, size, files[], error, resumable
+    // (only when the resolver says: true / false) }.
     Q_INVOKABLE void preview(const QString &batch);
     Q_INVOKABLE void pause(const QVariantList &ids);
     Q_INVOKABLE void resume(const QVariantList &ids);
@@ -74,7 +81,14 @@ public:
     Q_INVOKABLE void setFileWanted(qulonglong id, int index, bool wanted);
     Q_INVOKABLE void moveToQueue(const QVariantList &ids, const QString &queue);
     Q_INVOKABLE void addMirror(const QVariantList &ids, const QString &url);
+    // 更换链接: the task's source becomes url and it resumes, keeping the bytes it has when the new link serves the
+    // same file (core / engine check size and ETag). Needs the task manager's Q_INVOKABLE
+    // bool relink(qulonglong id, QString url) (demo has it); false when it is missing or refuses (canRelink says).
+    Q_INVOKABLE bool relink(qulonglong id, const QString &url);
     Q_INVOKABLE void openFolder(qulonglong id);
+    // A finished single file opens with its app; a multi-file task (or an unfinished one) opens its folder.
+    // Returns the path it opened (nothing is launched in demo mode).
+    Q_INVOKABLE QString openFile(qulonglong id);
     Q_INVOKABLE void copyLinks(const QVariantList &ids);
     Q_INVOKABLE int exportTxt(const QVariantList &ids, const QString &path);
     Q_INVOKABLE QString defaultExportPath() const;
@@ -107,6 +121,7 @@ signals:
     void clipboardLink(const QString &text);
     void previewReady(const QVariantList &items);
     void tasksChanged();   // a task was added, removed or changed state (not on progress)
+    void previewItemReady(int index, const QVariantMap &item);
     void taskFinished(const QString &name, bool ok, const QString &message);
     void logChanged(qulonglong id);
     void settingChanged(const QString &key, const QVariant &value);
@@ -142,7 +157,6 @@ private:
     int previewGen_ = 0;
     QHash<quint64, QStringList> logs_;
     QHash<quint64, TaskState> lastState_;
-    QHash<quint64, QList<qint32>> pendingSelection_;
 };
 
 } // namespace hxidm::app

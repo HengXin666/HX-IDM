@@ -146,7 +146,15 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
     d.settings = settings;
     d.demo = opts.demo;
     if (opts.demo) {
-        d.tasks = std::make_unique<DemoTaskManager>();
+        // The demo's queues follow 按计划启动和停止 like the real ones: off, no schedule is in force or shown.
+        auto demo = std::make_unique<DemoTaskManager>();
+        DemoTaskManager *dm = demo.get();
+        dm->setScheduleEnabled(settings->value(QStringLiteral("queue/scheduleOn")).toBool());
+        connect(settings, &AppSettings::changed, rt.get(), [dm](const QString &key, const QVariant &value) {
+            if (key == QLatin1String("queue/scheduleOn"))
+                dm->setScheduleEnabled(value.toBool());
+        });
+        d.tasks = std::move(demo);
         return rt;
     }
 
@@ -220,9 +228,15 @@ AppPluginHost AppRuntime::pluginHost()
     if (d->demo)
         return demoPluginHost();
     AppPluginHost host;
-    for (const auto &p : d->plugins->plugins())
+    for (const auto &p : d->plugins->plugins()) {
         host.plugins.append(p.info);
+        host.details.insert(p.info.id, {{QStringLiteral("runtime"), p.kind == plugin::PluginKind::Cpp ? QStringLiteral("cpp")
+                                                                                                    : QStringLiteral("js")},
+                                        {QStringLiteral("path"), p.path},
+                                        {QStringLiteral("error"), p.error}});
+    }
     plugin::PluginHost *h = d->plugins.get();
+    host.reload = [h](const QString &id) { return h->reload(id); };
     host.setEnabled = [h](const QString &id, bool on) { h->setEnabled(id, on); };
     host.configure = [h](const QString &id, const QJsonObject &s) { h->configure(id, s); };
     return host;

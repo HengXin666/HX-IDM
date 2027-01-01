@@ -24,6 +24,12 @@ qint64 RangeServer::bodyBytesSent() const
     return n;
 }
 
+void RangeServer::dropConnections()
+{
+    for (QTcpSocket *sock : server_.findChildren<QTcpSocket *>())
+        sock->abort();
+}
+
 namespace {
 
 QByteArray header(const QByteArray &head, const char *name)

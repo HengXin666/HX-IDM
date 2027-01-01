@@ -12,10 +12,14 @@ class FakeQFile {
 public:
     static constexpr auto kPrefix = "/http2rpc/gotrpc/noauth/";
     static constexpr auto kFileset = "集-1";   // non-ASCII so the signed body needs UTF-8
+    static constexpr auto kSoloFileset = "solo";   // share "one1": a single file
     static constexpr qint64 kCaptcha = 170019016;
 
     QList<int> batchSizes;
     int badSignatures = 0;
+    QString filesetName = QStringLiteral(" 闪传/合集: 第1期? ");   // needs sanitizing before it is a folder
+    bool filesetFails = false;
+    int filesetCalls = 0;
 
     explicit FakeQFile(TestHttpServer &server) : m_server(server)
     {
@@ -23,12 +27,29 @@ public:
             const QString code = b.value("code").toString();
             if (code == "captcha")
                 return reply({}, kCaptcha, "need verify");
+            if (code == "one1")
+                return reply({{"fileset_id", QString::fromUtf8(kSoloFileset)}});
             if (code != "abc123")
                 return reply({}, 1, "no such share");
             return reply({{"fileset_id", QString::fromUtf8(kFileset)}});
         });
+        on("trpc.file.FileFlashTrans/GetFileset", "0x93d3", "1", [this](const QJsonObject &b) {
+            ++filesetCalls;
+            if (b.value("fileset_id").toString() == QString::fromUtf8(kSoloFileset))
+                return reply({{"fileset", QJsonObject{{"fileset_id", kSoloFileset}, {"name", filesetName}}}});
+            if (filesetFails || b.value("fileset_id").toString() != QString::fromUtf8(kFileset))
+                return reply({}, 3, "fileset unavailable");
+            QJsonObject fs{{"fileset_id", QString::fromUtf8(kFileset)}, {"total_file_count", "37"}};
+            if (!filesetName.isNull())
+                fs.insert("name", filesetName);
+            return reply({{"fileset", fs}});
+        });
         on("trpc.file.FileFlashTrans/GetFileList", "0x93d4", "1", [](const QJsonObject &b) {
             const QJsonObject req = b.value("req_infos").toArray().first().toObject();
+            if (b.value("fileset_id").toString() == QString::fromUtf8(kSoloFileset)) {
+                const QJsonObject one{{"file_list", QJsonArray{file("solo.mp4", "sha-solo", 42)}}, {"is_end", true}};
+                return reply({{"file_lists", QJsonArray{one}}});
+            }
             if (b.value("fileset_id").toString() != QString::fromUtf8(kFileset) || req.value("count").toInt() != 50)
                 return reply({}, 2, "bad list request");
             const QString parent = req.value("parent_id").toString();

@@ -1,4 +1,5 @@
-// QQ 闪传 (qfile.qq.com/q/<code>) resolver: code -> fileset -> file list (recursive) -> signed download urls
+// QQ 闪传 (qfile.qq.com/q/<code>) resolver: code -> file list (recursive) -> fileset name as folder (only for several
+// files) -> signed download urls
 // Protocol follows the qfile web client: noauth gotrpc calls signed with HMAC-SHA1 over body + nonce + timestamp
 
 const SIGN_KEY = '9EB18BB9ED457684';
@@ -8,6 +9,7 @@ const CAPTCHA_CODE = 170019016;
 const BATCH = 30;
 const METHODS = {
   code: ['trpc.file.flashtransfer.FlashTransferService/GetFilesetIDByCode', '0x93eb', '2'],
+  fileset: ['trpc.file.FileFlashTrans/GetFileset', '0x93d3', '1'],
   list: ['trpc.file.FileFlashTrans/GetFileList', '0x93d4', '1'],
   download: ['trpc.qqntv2.richmedia.InnerProxy/BatchDownload', '0x9248', '4']
 };
@@ -136,6 +138,25 @@ function* listFiles(filesetId, parentId, prefix) {
   }
 }
 
+// Share name as a folder name: no path separators or reserved chars, no trailing dots or spaces
+function folderName(name) {
+  const s = String(name || '').replace(/[\u0000-\u001f\u007f\/\\:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s)) return '_' + s;
+  return Array.from(s).slice(0, 120).join('').replace(/[\s.]+$/, '');
+}
+
+// Fileset name, or '' when the share has none or the call fails
+function* filesetName(filesetId) {
+  try {
+    const data = yield* call('fileset', { fileset_id: filesetId });
+    return folderName((data.fileset || {}).name);
+  } catch (e) {
+    if (/captcha/.test(e.message)) throw e;
+    return '';
+  }
+}
+
 function mimeOf(name) {
   const m = /\.([A-Za-z0-9]+)$/.exec(name);
   return m ? MIME[m[1].toLowerCase()] || '' : '';
@@ -156,6 +177,8 @@ function* resolve(url) {
       if (sha) seen[sha] = true;
       return true;
     });
+    // A folder groups several files; one file keeps its own name (and saves the GetFileset call)
+    const folder = files.length > 1 ? yield* filesetName(filesetId) : '';
 
     const items = [];
     for (let i = 0; i < files.length; i += BATCH) {
@@ -176,7 +199,7 @@ function* resolve(url) {
         if (!link.url) return;
         const f = e.file;
         items.push({
-          title: e.path,
+          title: folder ? folder + '/' + e.path : e.path,
           url: link.url,
           size: Number(f.file_size),
           mime: mimeOf(f.name),

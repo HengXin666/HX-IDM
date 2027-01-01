@@ -72,8 +72,15 @@ void HttpJob::pause()
     if (!phase_.compare_exchange_strong(expected, Phase::Paused))
         return;
     stopWorker();
-    if (phase_ == Phase::Paused)
-        QMetaObject::invokeMethod(this, [this] { emit stateChanged(TaskState::Paused); }, Qt::QueuedConnection);
+    // Re-checked on delivery: a start() between pause() and this event loop turn makes the echo stale, and a
+    // late Paused would park a running download.
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            if (phase_ == Phase::Paused)
+                emit stateChanged(TaskState::Paused);
+        },
+        Qt::QueuedConnection);
 }
 
 void HttpJob::addMirror(const QString &url)

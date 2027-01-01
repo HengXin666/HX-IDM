@@ -9,7 +9,9 @@
 
 #include <hxidm/services.h>
 
+#include <QHash>
 #include <QJsonObject>
+#include <QVariantMap>
 #include <QObject>
 #include <functional>
 #include <memory>
@@ -33,6 +35,8 @@ struct AppPluginHost {
     QList<hxidm::PluginInfo> plugins;
     std::function<void(const QString &id, bool enabled)> setEnabled;
     std::function<void(const QString &id, const QJsonObject &settings)> configure;
+    QHash<QString, QVariantMap> details;                    // per id: runtime ("js" | "cpp"), path, error
+    std::function<bool(const QString &id)> reload;          // unset: the plugin cannot be reloaded
 };
 
 class AppRuntime : public QObject {

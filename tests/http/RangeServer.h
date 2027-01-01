@@ -28,6 +28,7 @@ public:
 
     QString url(const QString &path = QStringLiteral("/file.bin")) const;
     qint64 bodyBytesSent() const;
+    void dropConnections();   // aborts every open response mid-body, as a CDN revoking a signed link does
 
 private:
     void onConnection();

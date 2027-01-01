@@ -82,7 +82,7 @@ class TestE2e : public QObject {
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
     void httpSegmentsPauseRestartResume();
-    void btMagnetSelectionThenSeeding();
+    void btMagnetUntickWhileDownloadingThenSeeding();
     void jsResolverPluginToHttp();
     void restAddDownloadsThroughCore();
 };
@@ -133,7 +133,7 @@ void TestE2e::httpSegmentsPauseRestartResume()
     QVERIFY2(server.bodyBytesSent() - sentBeforeRestart < body.size(), "resume re-downloaded the whole file");
 }
 
-void TestE2e::btMagnetSelectionThenSeeding()
+void TestE2e::btMagnetUntickWhileDownloadingThenSeeding()
 {
     QTemporaryDir dir;
     const QList<PayloadFile> files = {{QStringLiteral("pack/a.bin"), 300 * 1024},
@@ -151,16 +151,27 @@ void TestE2e::btMagnetSelectionThenSeeding()
     TaskSpec spec;
     spec.source = swarm.magnet();
     spec.saveDir = dir.filePath(QStringLiteral("dl"));   // default seedRatio 1.0: keeps seeding after the payload
+    spec.options = {{QStringLiteral("downloadLimit"), 48 * 1024}};   // slow enough to untick a file mid-way
     const TaskId id = tm->add(spec);
-    QTRY_VERIFY_WITH_TIMEOUT(stateOf(*tm, id) == TaskState::Selecting || stateOf(*tm, id) == TaskState::Failed, 15000);
-    QVERIFY2(stateOf(*tm, id) == TaskState::Selecting, qPrintable(errorOf(*tm, id)));
-    QList<qint32> wanted;
+    // no selection step: the file list arrives with the metadata and every file starts downloading
+    QTRY_VERIFY_WITH_TIMEOUT(tm->task(id)->files.size() == 3 || stateOf(*tm, id) == TaskState::Failed, 15000);
+    QVERIFY2(stateOf(*tm, id) != TaskState::Failed, qPrintable(errorOf(*tm, id)));
+    QVERIFY(stateOf(*tm, id) != TaskState::Selecting);
+    qint32 skipped = -1;
     for (const auto &f : tm->task(id)->files) {
-        if (!f.path.endsWith(QLatin1String("b.bin")))
-            wanted.append(f.index);
+        QVERIFY(f.wanted);
+        if (f.path.endsWith(QLatin1String("b.bin")))
+            skipped = f.index;
     }
-    QCOMPARE(wanted.size(), 2);
-    tm->resolveSelection(id, wanted);
+    QVERIFY(skipped >= 0);
+    tm->setFileWanted(id, skipped, false);   // the files tab's checkbox, while downloading
+    const auto wantedNow = [&] {
+        for (const auto &f : tm->task(id)->files)
+            if (f.index == skipped)
+                return f.wanted;
+        return true;
+    };
+    QVERIFY(!wantedNow());
     QTRY_VERIFY_WITH_TIMEOUT(stateOf(*tm, id) == TaskState::Seeding || stateOf(*tm, id) == TaskState::Failed, 20000);
     QVERIFY2(stateOf(*tm, id) == TaskState::Seeding, qPrintable(errorOf(*tm, id)));
     QTest::qWait(300);
@@ -169,7 +180,8 @@ void TestE2e::btMagnetSelectionThenSeeding()
     const QDir out(spec.saveDir);
     QVERIFY(sameBytes(out.filePath(files[0].path), swarm.bytes(files[0].path)));
     QVERIFY(sameBytes(out.filePath(files[2].path), swarm.bytes(files[2].path)));
-    QVERIFY(!sameBytes(out.filePath(files[1].path), swarm.bytes(files[1].path)));
+    QVERIFY(!sameBytes(out.filePath(files[1].path), swarm.bytes(files[1].path)));   // unticked: never completed
+    QVERIFY(!wantedNow());
     tm.reset();
 }
 
@@ -195,8 +207,10 @@ void TestE2e::jsResolverPluginToHttp()
     const auto snap = *tm.task(id);
     QCOMPARE(snap.spec.source, video);
     QCOMPARE(snap.engine, QStringLiteral("http"));
-    QVERIFY(snap.displayName.contains(QLatin1String("clip.mp4")));
-    QCOMPARE(fileSha256(QDir(dir.filePath(QStringLiteral("dl"))).filePath(QStringLiteral("clip.mp4"))), sha256(body));
+    // The resolver's title names the file, so the list shows the name on disk
+    QCOMPARE(snap.displayName, QStringLiteral("Clip - clip.mp4"));
+    QCOMPARE(snap.spec.fileName, snap.displayName);
+    QCOMPARE(fileSha256(QDir(dir.filePath(QStringLiteral("dl"))).filePath(snap.displayName)), sha256(body));
 }
 
 void TestE2e::restAddDownloadsThroughCore()

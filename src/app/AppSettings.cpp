@@ -17,6 +17,7 @@ const QVariantMap &AppSettings::defaults()
         {QStringLiteral("general/closeToTray"), true},
         {QStringLiteral("general/notifyOnComplete"), true},
         {QStringLiteral("general/clipboardWatch"), false},
+        {QStringLiteral("general/pasteOnNew"), true},         // new-download dialog takes the clipboard's links
         {QStringLiteral("island/enabled"), true},             // HX-Island: show transfers on the island
         {QStringLiteral("island/notifyOnComplete"), true},
         {QStringLiteral("download/connections"), 8},

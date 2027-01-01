@@ -207,6 +207,21 @@ private slots:
         QVERIFY(spec["paths"].toObject().contains("/api/v1/tasks/{id}/selection"));
     }
 
+    void selectionKindByEngine()
+    {
+        const TaskId multi = seedSelectingTorrent();
+        tm->raw(multi).engine = QStringLiteral("multi");   // a resolved share: a file pick like bt
+        const TaskId hls = seedSelectingTorrent();
+        tm->raw(hls).engine = QStringLiteral("hls");       // HLS / DASH: one variant
+        auto m = rest("GET", QStringLiteral("/api/v1/tasks/%1").arg(multi.value)).json()["pendingSelection"];
+        QCOMPARE(m["kind"].toString(), QStringLiteral("files"));
+        QCOMPARE(m["files"].toArray().size(), 3);
+        auto h = rest("GET", QStringLiteral("/api/v1/tasks/%1").arg(hls.value)).json()["pendingSelection"];
+        QCOMPARE(h["kind"].toString(), QStringLiteral("options"));
+        QCOMPARE(rest("POST", QStringLiteral("/api/v1/tasks/%1/selection").arg(hls.value), {{"optionIndex", 1}}).status, 200);
+        QCOMPARE(tm->lastSelection, QList<qint32>{1});
+    }
+
     void aria2OverHttp()
     {
         const auto add = rpc("aria2.addUri", {QJsonArray{"https://example.com/f.iso", "https://mirror.example/f.iso"},

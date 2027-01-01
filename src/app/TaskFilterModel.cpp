@@ -41,6 +41,27 @@ void TaskFilterModel::setGroupBySeries(bool on)
     emit groupBySeriesChanged();
 }
 
+void TaskFilterModel::setSortKey(const QString &key)
+{
+    static const QStringList keys = {QStringLiteral("time"), QStringLiteral("name"), QStringLiteral("size"),
+                                     QStringLiteral("progress")};
+    const QString k = keys.contains(key) ? key : QStringLiteral("time");
+    if (k == sortKey_)
+        return;
+    sortKey_ = k;
+    invalidate();
+    emit sortKeyChanged();
+}
+
+void TaskFilterModel::setSortDescending(bool on)
+{
+    if (on == descending_)
+        return;
+    descending_ = on;
+    invalidate();
+    emit sortDescendingChanged();
+}
+
 bool TaskFilterModel::matches(const QString &filter, const QString &state, const QString &category,
                               const QString &queue)
 {
@@ -48,12 +69,19 @@ bool TaskFilterModel::matches(const QString &filter, const QString &state, const
         return true;
     if (filter == QLatin1String("downloading"))
         return state == QLatin1String("downloading") || state == QLatin1String("resolving")
-            || state == QLatin1String("selecting") || state == QLatin1String("verifying")
-            || state == QLatin1String("queued");
+            || state == QLatin1String("verifying") || state == QLatin1String("queued");
+    if (filter == QLatin1String("queued"))
+        return state == QLatin1String("queued");
+    if (filter == QLatin1String("transferring"))
+        return state == QLatin1String("downloading") || state == QLatin1String("seeding");
+    if (filter == QLatin1String("selecting"))
+        return state == QLatin1String("selecting");
     if (filter == QLatin1String("completed"))
         return state == QLatin1String("completed") || state == QLatin1String("seeding");
     if (filter == QLatin1String("paused"))
-        return state == QLatin1String("paused") || state == QLatin1String("failed");
+        return state == QLatin1String("paused");
+    if (filter == QLatin1String("failed"))
+        return state == QLatin1String("failed");
     if (filter.startsWith(QLatin1String("cat:")))
         return category == filter.mid(4);
     if (filter.startsWith(QLatin1String("queue:")))
@@ -83,10 +111,23 @@ bool TaskFilterModel::lessThan(const QModelIndex &left, const QModelIndex &right
                 return b.isEmpty();      // series first, loose tasks after
             return a.localeAwareCompare(b) < 0;
         }
-        return left.data(TaskListModel::NameRole).toString().localeAwareCompare(
-                   right.data(TaskListModel::NameRole).toString()) < 0;
     }
-    return left.row() < right.row();     // arrival order
+    int c = 0;
+    if (sortKey_ == QLatin1String("name")) {
+        c = left.data(TaskListModel::NameRole).toString().localeAwareCompare(
+            right.data(TaskListModel::NameRole).toString());
+    } else if (sortKey_ != QLatin1String("time")) {
+        const int role = sortKey_ == QLatin1String("size") ? TaskListModel::TotalRole : TaskListModel::ProgressRole;
+        const double a = left.data(role).toDouble(), b = right.data(role).toDouble();
+        c = a < b ? -1 : a > b ? 1 : 0;
+    } else {
+        const QDateTime a = left.data(TaskListModel::CreatedRole).toDateTime();
+        const QDateTime b = right.data(TaskListModel::CreatedRole).toDateTime();
+        c = a < b ? -1 : a > b ? 1 : 0;
+    }
+    if (c == 0)
+        c = left.row() < right.row() ? -1 : left.row() > right.row() ? 1 : 0;   // arrival order
+    return descending_ ? c > 0 : c < 0;
 }
 
 qulonglong TaskFilterModel::idAt(int row) const

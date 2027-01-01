@@ -6,3 +6,10 @@ target_compile_definitions(tst_api PRIVATE HXIDM_CLI_PATH="$<TARGET_FILE:hxidm-c
 add_dependencies(tst_api hxidm-cli)
 add_test(NAME api COMMAND tst_api)
 set_tests_properties(api PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+if(TARGET hxidm_core)
+    qt_add_executable(tst_api_core tst_api_core.cpp)
+    target_link_libraries(tst_api_core PRIVATE hxidm_api hxidm_core Qt6::Test Qt6::Network)
+    add_test(NAME api.core COMMAND tst_api_core)
+    set_tests_properties(api.core PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

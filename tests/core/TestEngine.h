@@ -5,6 +5,7 @@
 #include <hxidm/services.h>
 
 #include <QTimer>
+#include <QUrlQuery>
 
 namespace hxidm::test {
 
@@ -16,6 +17,7 @@ struct EngineStats {
     int maxRunning = 0;
     QHash<QString, int> failuresLeft;   // by source
     QList<QByteArray> resumes;          // resume blob each job was created with
+    QList<TaskSpec> specs;              // spec each job was created with
     QList<QPair<int, bool>> wantedCalls;
     QList<bool> cancels;
     qint64 chunk = 100;
@@ -27,6 +29,8 @@ public:
     {
         m_done = ctx.resumeState.toLongLong();
         m_total = ctx.spec.options.value("size", 1000).toLongLong();
+        if (const QUrlQuery q(QUrl(ctx.spec.source)); q.hasQueryItem("size"))   // per file of a multi-item task
+            m_total = q.queryItemValue("size").toLongLong();
         m_timer.setInterval(ctx.spec.options.value("stepMs", 5).toInt());
         connect(&m_timer, &QTimer::timeout, this, &TestJob::step);
     }
@@ -53,8 +57,21 @@ public:
     TaskProgress progress() const override
     {
         TaskProgress p;
-        p.total = m_total;
+        const bool hideSize = m_ctx.spec.options.value("hideSize").toBool();   // a stream of unknown length
+        p.total = hideSize ? -1 : m_total;
         p.done = m_done;
+        if (m_ctx.spec.options.value("noSegments").toBool()) {   // hls / bt: a piece map, no byte ranges
+            p.map.cells = 10;
+            p.map.levels = QByteArray(10, '\0');
+            for (int c = 0; c < 10; ++c) {
+                const qint64 from = c * m_total / 10, to = (c + 1) * m_total / 10;
+                const qint64 have = std::clamp<qint64>(m_done - from, 0, to - from);
+                p.map.levels[c] = char(have * 255 / std::max<qint64>(1, to - from));
+            }
+            return p;
+        }
+        p.segments = {Segment{0, hideSize ? -1 : m_total, m_done, 0,
+                              m_done >= m_total ? SegmentState::Done : SegmentState::Active, 0}};
         return p;
     }
     void setFileWanted(qint32 index, bool wanted) override { m_stats.wantedCalls.append({index, wanted}); }
@@ -109,6 +126,7 @@ public:
     {
         ++stats.created;
         stats.resumes.append(ctx.resumeState);
+        stats.specs.append(ctx.spec);
         return std::make_unique<TestJob>(ctx, stats);
     }
 };

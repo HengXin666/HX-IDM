@@ -62,8 +62,8 @@ TaskSpec specFromJson(const QString &source, const QJsonObject &body)
         if (!m.toString().isEmpty())
             spec.mirrors.append(m.toString());
     spec.options = body.value("options").toObject().toVariantMap();
-    if (body.value("autoSelect").toBool())
-        spec.options.insert(QStringLiteral("autoSelect"), true);
+    if (const auto a = body.value("autoSelect"); a.isBool())   // explicit false makes core ask (Selecting)
+        spec.options.insert(QStringLiteral("autoSelect"), a.toBool());
     return spec;
 }
 

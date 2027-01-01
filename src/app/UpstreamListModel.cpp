@@ -59,7 +59,7 @@ QString UpstreamListModel::kindText(UpstreamKind kind)
     switch (kind) {
     case UpstreamKind::OfficialApi: return tr("官方接口");
     case UpstreamKind::NeedsLogin: return tr("官方接口 · 用登录 Cookie");
-    case UpstreamKind::ThirdPartyParse: return tr("第三方解析 · 需手动开启, 链接会发给第三方");
+    case UpstreamKind::ThirdPartyParse: return tr("第三方解析 · 需手动开启，链接会发给第三方");
     }
     return {};
 }
@@ -99,7 +99,7 @@ QString UpstreamListModel::tone(const AppUpstreamRow &r)
 QString UpstreamListModel::detail(const AppUpstreamRow &r)
 {
     if (!r.status.checkedAt.isValid())
-        return r.upstream.kind == UpstreamKind::ThirdPartyParse ? tr("后台不检查第三方服务, 点检查才会请求")
+        return r.upstream.kind == UpstreamKind::ThirdPartyParse ? tr("后台不检查第三方服务，点检查才会请求")
                                                                 : tr("还没检查过");
     QStringList parts{tr("检查于 %1").arg(QLocale().toString(r.status.checkedAt.toLocalTime(), QStringLiteral("MM-dd HH:mm")))};
     if (r.status.latencyMs >= 0 && r.status.health != UpstreamHealth::Unknown)

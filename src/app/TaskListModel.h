@@ -1,6 +1,18 @@
 // TaskListModel: one row per task, built from TaskManager snapshots and kept current from its signals.
 //   TaskListModel model(&taskManager);    // QML: roles id, name, state, progress, downSpeed, ... (roleNames())
-// counts: { all, downloading, completed, paused, "cat:video", "queue:default", ... } for the sidebar.
+//   stateLabel: the badge text (等待选择文件, 出错: <原因>, ...); fileCount: files of a multi-file task, else 0;
+//   transferring: bytes may be moving (no fake progress while resolving / selecting / queued);
+//   totalExact: false while total is an estimate (HLS/DASH extrapolation, files of unknown size).
+//   files[]: { index, path, size, done (live), wanted, priority, progress, state: done|downloading|pending|skipped }
+//   segments[]: { file (row in files, -1 for one file), begin, end (inside that file), taskBegin, taskEnd, done,
+//                 worker, state, speed, progress }; core lays wanted files end to end in index order.
+//   waitReason: why a queued task waits (等待计划 02:00 开始, 等待空位（3/3）, 即将开始), empty otherwise;
+//   finishedAt: when it completed (invalid date until then); sourceHost: releases.ubuntu.com, empty for magnet.
+// counts: { all, downloading, queued, transferring, selecting, completed, paused, failed, "cat:video",
+// "queue:default", ... } for the sidebar. downloading = in progress incl. queued (not selecting); queued = waiting
+// for a slot / schedule; transferring = Downloading + Seeding (the same number as app.activeCount).
+// statesOf(ids) → state keys in id order ("" for a gone id); stateRev bumps when a task's state changes or a task is
+// added / removed, never for progress, so bindings over a selection re-run only then.
 #pragma once
 
 #include <hxidm/services.h>
@@ -13,12 +25,14 @@ namespace hxidm::app {
 class TaskListModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY countsChanged)
+    Q_PROPERTY(int stateRev READ stateRev NOTIFY stateRevChanged)
 public:
     enum Role {
         IdRole = Qt::UserRole + 1, NameRole, StateRole, TotalRole, DoneRole, ProgressRole, DownSpeedRole,
         UpSpeedRole, EtaRole, ConnectionsRole, SeedsRole, EngineRole, QueueRole, SeriesRole, ErrorRole,
         SegmentsLevelsRole, MapPartsRole, FilesRole, SegmentsRole, CategoryRole, SourceRole, SaveDirRole,
-        MirrorsRole, TrackersRole, CreatedRole, StageRole,
+        MirrorsRole, TrackersRole, CreatedRole, StageRole, StateLabelRole, FileCountRole, TransferringRole, TotalExactRole,
+        WaitReasonRole, FinishedAtRole, SourceHostRole,
     };
     Q_ENUM(Role)
 
@@ -32,12 +46,18 @@ public:
     int rowOf(TaskId id) const;
     Q_INVOKABLE QVariantMap get(qulonglong id) const;     // every role by name, for the details pane
     Q_INVOKABLE qulonglong idOfName(const QString &name) const;   // first task with this display name, 0 if none
+    Q_INVOKABLE QStringList statesOf(const QVariantList &ids) const;
     QVariantMap counts() const { return counts_; }
+    int stateRev() const { return stateRev_; }
+    // Queue limits / schedules changed: queued rows get their waitReason again.
+    void refreshWaitReasons();
+    QString waitReason(const TaskSnapshot &t) const;
 
     static QVariant roleValue(const TaskSnapshot &t, int role);
 
 signals:
     void countsChanged();
+    void stateRevChanged();
     void taskUpdated(qulonglong id);
 
 private:
@@ -46,10 +66,14 @@ private:
     void onChanged(TaskId id);
     void onRemoved(TaskId id);
     void recount();
+    void bumpStateRev();
+    void touchQueued(const QString &queue);   // waitReason of that queue's queued rows (all queues when empty)
 
     QPointer<TaskManager> tasks_;
     QList<TaskSnapshot> rows_;
     QVariantMap counts_;
+    QHash<QString, int> slotsTaken_;   // per queue: tasks holding a slot
+    int stateRev_ = 0;
 };
 
 } // namespace hxidm::app

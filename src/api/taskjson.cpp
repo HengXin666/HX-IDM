@@ -132,14 +132,15 @@ QJsonValue pendingSelectionJson(const TaskSnapshot &t)
 {
     if (t.state != TaskState::Selecting)
         return QJsonValue::Null;
-    const bool bt = t.engine == QLatin1String("bt");
+    // Only HLS / DASH pick one variant; bt, "multi" (a resolved share) and the rest pick files
+    const bool files = t.engine != QLatin1String("hls") && t.engine != QLatin1String("dash");
     QJsonArray items;
     for (const auto &f : t.files)
         items.append(fileJson(f));
     return QJsonObject{{"taskId", idString(t.id)},
-                       {"requestId", bt ? QStringLiteral("files") : QStringLiteral("variant")},
-                       {"kind", bt ? QStringLiteral("files") : QStringLiteral("options")},
-                       {bt ? "files" : "options", items}};
+                       {"requestId", files ? QStringLiteral("files") : QStringLiteral("variant")},
+                       {"kind", files ? QStringLiteral("files") : QStringLiteral("options")},
+                       {files ? "files" : "options", items}};
 }
 
 std::optional<qint64> parseRate(const QString &raw)

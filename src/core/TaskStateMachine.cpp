@@ -24,6 +24,7 @@ constexpr std::array kTable{
     Transition{S::Seeding, E::Requeue, S::Queued},
     Transition{S::Paused, E::Requeue, S::Queued},
     Transition{S::Failed, E::Requeue, S::Queued},
+    Transition{S::Completed, E::Requeue, S::Queued},   // multi-file task: a skipped file ticked again
 
     Transition{S::Queued, E::Pause, S::Paused},
     Transition{S::Resolving, E::Pause, S::Paused},

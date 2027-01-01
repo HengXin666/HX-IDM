@@ -55,6 +55,8 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
 {
     filter_.setSourceModel(&model_);
     filter_.setGroupBySeries(settings_->value(QStringLiteral("ui/groupBySeries")).toBool());
+    filter_.setSortKey(settings_->value(QStringLiteral("ui/sortKey"), QStringLiteral("time")).toString());
+    filter_.setSortDescending(settings_->value(QStringLiteral("ui/sortDescending"), false).toBool());
     connect(tm_, &TaskManager::event, this, &AppController::onEvent);
     connect(tm_, &TaskManager::taskChanged, this, [this](TaskId id) {
         const auto snap = tm_->task(id);
@@ -62,23 +64,19 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
             return;
         const auto prev = lastState_.value(id.value, snap->state);
         if (prev != snap->state)
-            log(id, tr("状态: %1 → %2").arg(stateKey(prev), stateKey(snap->state)));
+            log(id, tr("状态：%1 → %2").arg(stateText(prev), stateText(snap->state)));
         const bool known = lastState_.contains(id.value);
         lastState_.insert(id.value, snap->state);
         if (movesData(prev) != movesData(snap->state))
             updateSampler();
         if (!known || prev != snap->state)
             emit tasksChanged();
-        if (snap->state == TaskState::Selecting && pendingSelection_.contains(id.value))
-            QMetaObject::invokeMethod(this, [this, id, wanted = pendingSelection_.take(id.value)] {
-                tm_->resolveSelection(id, wanted);
-            }, Qt::QueuedConnection);
     });
     for (const auto &t : tm_->tasks()) {
         lastState_.insert(t.id.value, t.state);
-        log(t.id, tr("已载入 · %1 · %2").arg(t.engine, stateKey(t.state)));
+        log(t.id, tr("已载入，%1").arg(stateText(t.state)));
         if (!t.error.message.isEmpty())
-            log(t.id, tr("错误: %1").arg(t.error.message));
+            log(t.id, tr("错误：%1").arg(t.error.message));
     }
     connect(settings_, &AppSettings::changed, this, &AppController::applySetting);
     for (const char *k : {"download/limitDown", "download/limitUp", "general/clipboardWatch"})
@@ -151,6 +149,10 @@ void AppController::applySetting(const QString &key, const QVariant &value)
         }
     } else if (key == QLatin1String("ui/groupBySeries")) {
         filter_.setGroupBySeries(value.toBool());
+    } else if (key == QLatin1String("ui/sortKey")) {
+        filter_.setSortKey(value.toString());
+    } else if (key == QLatin1String("ui/sortDescending")) {
+        filter_.setSortDescending(value.toBool());
     }
     emit settingChanged(key, value);
 }
@@ -178,7 +180,8 @@ QVariantList AppController::add(const QString &batch, const QString &dir, const 
                                 const QVariantMap &options)
 {
     // wantedByLine[i]: the files picked for line i in the preview (every file when left untouched), or null when
-    // the line was not previewed as multi-file; that task then asks for its files itself.
+    // the line was not previewed as multi-file; that task then downloads every file. The pick goes to core as
+    // options.wantedFiles, which core applies itself (no Selecting stop).
     const QVariantList byLine = options.value(QStringLiteral("wantedByLine")).toList();
     QVariantMap common = options;
     common.remove(QStringLiteral("wantedByLine"));
@@ -198,15 +201,17 @@ QVariantList AppController::add(const QString &batch, const QString &dir, const 
             spec.queue = queue;
         spec.options = common;
         if (!wanted.isEmpty())
-            spec.options.insert(QStringLiteral("wantedIndices"), byLine.at(i).toList());
+            spec.options.insert(QStringLiteral("wantedFiles"), byLine.at(i).toList());
         if (!spec.options.contains(QStringLiteral("maxConnections")))
             spec.options.insert(QStringLiteral("maxConnections"), settings_->value(QStringLiteral("download/connections")));
         const TaskId id = tm_->add(spec);
         if (!id.valid())
             continue;
         ids.append(qulonglong(id.value));
-        if (!wanted.isEmpty())
-            pendingSelection_.insert(id.value, wanted);
+        // startPaused: core has no "add paused", so the task is paused right after add, before it can start
+        // (options.startPaused also rides along for a core that learns it).
+        if (common.value(QStringLiteral("startPaused")).toBool())
+            tm_->pause(id);
     }
     return ids;
 }
@@ -218,8 +223,11 @@ void AppController::preview(const QString &batch)
     auto results = std::make_shared<QVariantList>();
     results->resize(lines.size());
     auto pending = std::make_shared<int>(int(lines.size()));
-    auto finishOne = [this, gen, results, pending] {
-        if (--*pending == 0 && gen == previewGen_)
+    auto finishOne = [this, gen, results, pending](int index) {
+        if (gen != previewGen_)
+            return;
+        emit previewItemReady(index, results->at(index).toMap());
+        if (--*pending == 0)
             emit previewReady(*results);
     };
     if (lines.isEmpty()) {
@@ -240,7 +248,7 @@ void AppController::preview(const QString &batch)
                 for (auto it = found.begin(); it != found.end(); ++it)
                     item.insert(it.key(), it.value());
                 (*results)[i] = item;
-                finishOne();
+                finishOne(i);
             });
             continue;
         }
@@ -251,6 +259,9 @@ void AppController::preview(const QString &batch)
                 if (!hasOutName && !r.items.first().title.isEmpty())
                     item.insert(QStringLiteral("name"), r.items.first().title);
                 item.insert(QStringLiteral("size"), double(r.items.first().size));
+                const QVariant resumable = r.items.first().extra.value(QStringLiteral("resumable"));
+                if (resumable.isValid())
+                    item.insert(QStringLiteral("resumable"), resumable.toBool());
             } else {
                 QVariantList files;
                 double total = 0;
@@ -262,9 +273,18 @@ void AppController::preview(const QString &batch)
                 }
                 item.insert(QStringLiteral("files"), files);
                 item.insert(QStringLiteral("size"), total);
+                if (!hasOutName) {   // a share named by its code shows the name the task will get
+                    TaskSnapshot named;
+                    named.spec.source = item.value(QStringLiteral("source")).toString();
+                    named.displayName = item.value(QStringLiteral("name")).toString();
+                    named.engine = QStringLiteral("multi");
+                    for (int k = 0; k < r.items.size(); ++k)
+                        named.files.append(FileEntry{k, r.items[k].title, r.items[k].size, 0, true, 4});
+                    item.insert(QStringLiteral("name"), displayNameOf(named));
+                }
             }
             (*results)[i] = item;
-            finishOne();
+            finishOne(i);
         });
     }
 }
@@ -313,14 +333,46 @@ void AppController::addMirror(const QVariantList &ids, const QString &url)
 {
     for (const auto &v : ids) {
         tm_->addMirror(idOf(v), url.trimmed());
-        log(idOf(v), tr("添加镜像: %1").arg(url.trimmed()));
+        log(idOf(v), tr("添加镜像：%1").arg(url.trimmed()));
     }
+}
+
+QString AppController::executablePath()
+{
+    return QCoreApplication::applicationFilePath();
+}
+
+bool AppController::canRelink() const
+{
+    return tm_->metaObject()->indexOfMethod("relink(qulonglong,QString)") >= 0;
+}
+
+bool AppController::relink(qulonglong id, const QString &url)
+{
+    const QString link = url.trimmed();
+    if (link.isEmpty() || !canRelink())
+        return false;
+    bool ok = false;
+    QMetaObject::invokeMethod(tm_, "relink", Qt::DirectConnection, qReturnArg(ok), id, link);
+    log(TaskId{id}, ok ? tr("更换链接：%1").arg(link) : tr("更换链接失败：%1").arg(link));
+    return ok;
 }
 
 void AppController::openFolder(qulonglong id)
 {
     if (const auto t = tm_->task(TaskId{id}))
         QDesktopServices::openUrl(QUrl::fromLocalFile(t->spec.saveDir));
+}
+
+QString AppController::openFile(qulonglong id)
+{
+    const auto t = tm_->task(TaskId{id});
+    if (!t)
+        return {};
+    const QString target = openTargetOf(*t);
+    if (!demo_)
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+    return target;
 }
 
 void AppController::copyLinks(const QVariantList &ids)
@@ -367,6 +419,7 @@ void AppController::setQueue(const QString &name, int maxActive, const QString &
     q.scheduleCron = startCron;
     q.stopCron = stopCron;
     tm_->setQueue(q);
+    model_.refreshWaitReasons();
     emit queuesChanged();
 }
 
@@ -423,9 +476,9 @@ void AppController::log(TaskId id, const QString &line)
 
 void AppController::onEvent(const TaskEvent &e)
 {
-    const QString name = e.task.displayName.isEmpty() ? nameFromSource(e.task.spec.source) : e.task.displayName;
+    const QString name = displayNameOf(e.task);
     switch (e.kind) {
-    case TaskEvent::Kind::Added: log(e.task.id, tr("已添加 · %1").arg(e.task.spec.source)); break;
+    case TaskEvent::Kind::Added: log(e.task.id, tr("已添加：%1").arg(e.task.spec.source)); break;
     case TaskEvent::Kind::Started: log(e.task.id, tr("开始下载")); break;
     case TaskEvent::Kind::Paused: log(e.task.id, tr("已暂停")); break;
     case TaskEvent::Kind::Completed:
@@ -433,7 +486,7 @@ void AppController::onEvent(const TaskEvent &e)
         emit taskFinished(name, true, {});
         break;
     case TaskEvent::Kind::Failed:
-        log(e.task.id, tr("失败: %1").arg(e.task.error.message));
+        log(e.task.id, tr("失败：%1").arg(e.task.error.message));
         emit taskFinished(name, false, e.task.error.message);
         suggestAction(e.task.id);
         break;

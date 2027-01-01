@@ -37,7 +37,7 @@ QJsonArray mcpToolDefinitions()
                      {"queue", str("Named queue; default \"default\".")},
                      {"referer", str("Referer header.")},
                      {"cookie", str("Cookie header.")},
-                     {"autoSelect", boolean("Pick all torrent files / best variant without asking. Default false.")}},
+                     {"autoSelect", boolean("Default true: every file / best variant, the download starts at once. Set false to choose via download_selection_list / download_selection_resolve.")}},
                     {"url"})),
         tool("download_list", "List tasks with progress, speed and state; optional state filter.",
              schema({{"state", states}})),

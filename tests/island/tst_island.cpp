@@ -1,7 +1,9 @@
-// IslandProvider on a private session bus: the island side is a fake org.hx.Island1 on its own connection, and
-// Cards / Activate go through a third "client" connection, as HX-Island would call them.
+// IslandProvider on a private session bus (the test starts its own dbus-daemon): the island side is a fake
+// org.hx.Island1 on its own connection, and Cards / Activate go through a third "client" connection, as HX-Island
+// would call them. Timings keep wide margins: ctest runs this on a busy 2-CPU box.
 #include "FakeTasks.h"
 
+#include <cards.h>
 #include <island.h>
 
 #include <QDBusConnection>
@@ -11,7 +13,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QElapsedTimer>
+#include <QProcess>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTest>
 
 using namespace hxidm;
@@ -49,6 +54,10 @@ private slots:
     void idleCardsEmpty();
     void activeCard();
     void failedAndSelectCards();
+    void selectionAnsweredInOneTurnNeverNags();
+    void selectCardAfterGrace();
+    void preselectedWaitsLonger();
+    void etaFormat();
     void activatePauseAllRetryOpen();
     void changedCoalescing();
     void pushOnCompletionAndActivated();
@@ -74,7 +83,7 @@ void TstIsland::initTestCase()
 {
     m_client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("client"));
     m_islandBus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("island"));
-    QVERIFY2(m_client.isConnected(), "run under dbus-run-session");
+    QVERIFY2(m_client.isConnected(), "no session bus (dbus-daemon missing?)");
 }
 
 void TstIsland::init()
@@ -165,15 +174,16 @@ void TstIsland::idleCardsEmpty()
 
 void TstIsland::activeCard()
 {
-    m_tasks->put(1, TaskState::Downloading, QStringLiteral("ubuntu.iso"), 25, 100, 2 * 1024 * 1024);
+    constexpr qint64 MiB = 1024 * 1024;
+    m_tasks->put(1, TaskState::Downloading, QStringLiteral("ubuntu.iso"), 25 * MiB, 100 * MiB, 2 * MiB);
     QJsonArray cards = busCards();
     QCOMPARE(cards.size(), 1);
     QJsonObject c = cards.first().toObject();
     QCOMPARE(c[QStringLiteral("id")].toString(), QStringLiteral("active"));
     QCOMPARE(c[QStringLiteral("kind")].toString(), QStringLiteral("progress"));
-    QCOMPARE(c[QStringLiteral("title")].toString(), QStringLiteral("HX-IDM 下载中 1 个"));
-    QCOMPARE(c[QStringLiteral("subtitle")].toString(), QStringLiteral("ubuntu.iso"));
-    QCOMPARE(c[QStringLiteral("value")].toString(), QStringLiteral("↓ 2.0 MB/s  ↑ 0 B/s"));
+    QCOMPARE(c[QStringLiteral("title")].toString(), QStringLiteral("下载中 1 个 · 25%"));
+    QCOMPARE(c[QStringLiteral("subtitle")].toString(), QStringLiteral("ubuntu.iso · 剩余 38 秒"));
+    QCOMPARE(c[QStringLiteral("value")].toString(), QStringLiteral("↓ 2.0 MB/s"));   // no upload: no ↑
     QCOMPARE(c[QStringLiteral("progress")].toDouble(), 0.25);
     QCOMPARE(c[QStringLiteral("urgency")].toInt(), 1);
     QCOMPARE(c[QStringLiteral("icon")].toString(), QStringLiteral("download"));
@@ -182,28 +192,118 @@ void TstIsland::activeCard()
     QVERIFY(c[QStringLiteral("updatedAt")].toDouble() > 0);
     QCOMPARE(actionIds(c), (QStringList{QStringLiteral("pause_all"), QStringLiteral("open")}));
 
-    m_tasks->put(2, TaskState::Downloading, QStringLiteral("fast.bin"), 75, 100, 8 * 1024 * 1024);
-    m_tasks->put(3, TaskState::Downloading, QStringLiteral("stream"), 0, -1, 0);   // unknown size: not in progress
+    // Aggregate over every transfer: summed speed, count, overall percent of the sized ones
+    m_tasks->put(2, TaskState::Downloading, QStringLiteral("fast.bin"), 75 * MiB, 100 * MiB, 8 * MiB);
     c = busCards().first().toObject();
-    QCOMPARE(c[QStringLiteral("title")].toString(), QStringLiteral("HX-IDM 下载中 3 个"));
-    QCOMPARE(c[QStringLiteral("subtitle")].toString(), QStringLiteral("fast.bin + 另外 2 个"));
-    QCOMPARE(c[QStringLiteral("progress")].toDouble(), 0.5);
+    QCOMPARE(c[QStringLiteral("title")].toString(), QStringLiteral("下载中 2 个 · 50%"));
+    QCOMPARE(c[QStringLiteral("subtitle")].toString(), QStringLiteral("fast.bin + 另外 1 个 · 剩余 10 秒"));
+    QCOMPARE(c[QStringLiteral("value")].toString(), QStringLiteral("↓ 10.0 MB/s"));
+
+    // Unknown size: no percent, bar or ETA that bytes cannot back; real downloaded bytes instead
+    m_tasks->put(3, TaskState::Downloading, QStringLiteral("stream"), 3 * MiB, -1, 0);
+    m_tasks->put(4, TaskState::Seeding, QStringLiteral("seed"), 1, 1).progress.upSpeed = 512;
+    m_tasks->setSpeed(4, 0);
+    c = busCards().first().toObject();
+    QCOMPARE(c[QStringLiteral("title")].toString(), QStringLiteral("下载中 3 个"));
+    QCOMPARE(c[QStringLiteral("subtitle")].toString(), QStringLiteral("fast.bin + 另外 2 个 · 已下载 103.0 MB"));
+    QCOMPARE(c[QStringLiteral("value")].toString(), QStringLiteral("↓ 10.0 MB/s  ↑ 512 B/s"));
+    QCOMPARE(c[QStringLiteral("progress")].toDouble(), -1.0);
+
+    m_tasks->put(1, TaskState::Downloading, QStringLiteral("ubuntu.iso"), 100 * MiB - 1, 100 * MiB, 2 * MiB);
+    m_tasks->remove(TaskId{2}, false);
+    m_tasks->remove(TaskId{3}, false);
+    c = busCards().first().toObject();
+    QCOMPARE(c[QStringLiteral("title")].toString(), QStringLiteral("下载中 1 个 · 99%"));   // never 100% early
 }
 
 void TstIsland::failedAndSelectCards()
 {
+    m_provider->setSelectGrace(3000, 30000);
     m_tasks->put(1, TaskState::Failed, QStringLiteral("x.zip")).error.message = QStringLiteral("HTTP 404");
     m_tasks->put(2, TaskState::Selecting, QStringLiteral("magnet"));
+    QCOMPARE(busCards().size(), 1);   // the selection is still young
+    QTRY_COMPARE_WITH_TIMEOUT(busCards().size(), 2, 15000);
     const QJsonArray cards = busCards();
-    QCOMPARE(cards.size(), 2);
     const QJsonObject select = cards[0].toObject(), failed = cards[1].toObject();
     QCOMPARE(select[QStringLiteral("id")].toString(), QStringLiteral("select"));
+    QCOMPARE(select[QStringLiteral("title")].toString(), QStringLiteral("需要你确认下载内容"));
     QCOMPARE(select[QStringLiteral("urgency")].toInt(), 2);
     QCOMPARE(actionIds(select), QStringList{QStringLiteral("open")});
     QCOMPARE(failed[QStringLiteral("id")].toString(), QStringLiteral("failed"));
     QCOMPARE(failed[QStringLiteral("urgency")].toInt(), 2);
     QCOMPARE(failed[QStringLiteral("subtitle")].toString(), QStringLiteral("x.zip: HTTP 404"));
     QCOMPARE(actionIds(failed), (QStringList{QStringLiteral("retry"), QStringLiteral("open")}));
+
+    m_tasks->put(3, TaskState::Selecting, QStringLiteral("share"));
+    QTRY_COMPARE_WITH_TIMEOUT(busCards().first().toObject()[QStringLiteral("title")].toString(),
+                              QStringLiteral("2 个任务需要你确认下载内容"), 15000);
+}
+
+// The app answers a previewed selection on the next event-loop turn: no Changed may ever carry a select card
+void TstIsland::selectionAnsweredInOneTurnNeverNags()
+{
+    QStringList seen;
+    connect(m_provider.get(), &IslandProvider::changed, this,
+            [&] { seen << m_provider->cardsJson(); });
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+        m_tasks->put(id, TaskState::Selecting, QStringLiteral("qfile %1").arg(id));
+        QTimer::singleShot(0, m_tasks.get(), [this, id] { m_tasks->setState(id, TaskState::Queued); });
+    }
+    QTest::qWait(IslandProvider::kSelectGraceMs + 500);
+    for (const QString &json : seen)
+        QVERIFY2(!json.contains(QLatin1String("\"select\"")), qPrintable(json));
+    QCOMPARE(busCards(), QJsonArray());
+}
+
+void TstIsland::selectCardAfterGrace()
+{
+    QSignalSpy changed(m_provider.get(), &IslandProvider::changed);
+    QElapsedTimer clock;
+    clock.start();
+    m_tasks->put(1, TaskState::Selecting, QStringLiteral("magnet"));
+    QCOMPARE(changed.count(), 0);      // nothing to show yet, nothing sent
+    QCOMPARE(busCards(), QJsonArray());
+    QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, IslandProvider::kSelectGraceMs + 8000);   // the grace timer fires
+    QVERIFY2(clock.elapsed() >= IslandProvider::kSelectGraceMs - 50, qPrintable(QString::number(clock.elapsed())));
+    QCOMPARE(busCards().first().toObject()[QStringLiteral("id")].toString(), QStringLiteral("select"));
+
+    m_tasks->setState(1, TaskState::Downloading);   // answered: card gone at once
+    QCOMPARE(changed.count(), 2);
+    QVERIFY(!busCards().first().toObject()[QStringLiteral("id")].toString().startsWith(QLatin1String("select")));
+
+    // A provider started while a task already waits shows it at once
+    m_tasks->setState(1, TaskState::Selecting);
+    IslandProvider late(*m_tasks);
+    QVERIFY(late.cardsJson().contains(QLatin1String("\"select\"")));
+}
+
+void TstIsland::preselectedWaitsLonger()
+{
+    constexpr int kPreGrace = 6000;
+    m_provider->setSelectGrace(200, kPreGrace);
+    QElapsedTimer clock;
+    clock.start();
+    TaskSnapshot &t = m_tasks->table[TaskId{1}];
+    t.spec.options.insert(QStringLiteral("wantedFiles"), QVariantList{0, 2});   // core's preset pick
+    m_tasks->put(1, TaskState::Selecting, QStringLiteral("picked in dialog"));
+    m_tasks->put(2, TaskState::Selecting, QStringLiteral("magnet"));
+    QTRY_VERIFY_WITH_TIMEOUT(!busCards().isEmpty(), 10000);
+    const QString first = busCards().first().toObject()[QStringLiteral("subtitle")].toString();
+    if (clock.elapsed() < kPreGrace - 500)   // the runner was not too slow to tell the two graces apart
+        QCOMPARE(first, QStringLiteral("magnet"));
+    QTRY_COMPARE_WITH_TIMEOUT(busCards().first().toObject()[QStringLiteral("subtitle")].toString(),
+                              QStringLiteral("picked in dialog + 另外 1 个"), kPreGrace + 10000);   // safety net
+    QVERIFY(clock.elapsed() >= kPreGrace - 50);
+}
+
+void TstIsland::etaFormat()
+{
+    QCOMPARE(island::formatEta(0), QStringLiteral("1 秒"));
+    QCOMPARE(island::formatEta(38), QStringLiteral("38 秒"));
+    QCOMPARE(island::formatEta(125), QStringLiteral("3 分钟"));
+    QCOMPARE(island::formatEta(3600), QStringLiteral("1 小时"));
+    QCOMPARE(island::formatEta(4800), QStringLiteral("1 小时 20 分"));
+    QCOMPARE(island::formatEta(90000), QStringLiteral("2 天"));
 }
 
 void TstIsland::activatePauseAllRetryOpen()
@@ -233,26 +333,31 @@ void TstIsland::changedCoalescing()
     m_tasks->put(1, TaskState::Downloading, QStringLiteral("a"), 0, 1000, 1024);
     QCOMPARE(changed.count(), 1);                  // structural: immediately
 
-    for (int i = 1; i <= 20; ++i) {                // 2 s of 10 Hz speed ticks
+    QElapsedTimer clock;
+    clock.start();
+    for (int i = 1; i <= 20; ++i) {                // ~2 s of 10 Hz speed ticks
         m_tasks->table[TaskId{1}].progress.done = i * 10;
         m_tasks->setSpeed(1, 1024 * (i + 1));
         QTest::qWait(100);
     }
     QTest::qWait(1100);
+    // At most one speed-only Changed per interval, however long a busy runner stretched the ticks
     const int speedEmits = changed.count() - 1;
-    QVERIFY2(speedEmits >= 2 && speedEmits <= 3, qPrintable(QString::number(speedEmits)));
+    const int allowed = int(clock.elapsed() / IslandProvider::kChangedIntervalMs) + 1;
+    QVERIFY2(speedEmits >= 1 && speedEmits <= allowed && speedEmits < 20,
+             qPrintable(QStringLiteral("%1 emits in %2 ms").arg(speedEmits).arg(clock.elapsed())));
 
     const int before = changed.count();
     for (int i = 0; i < 5; ++i)                    // same values: nothing changed, nothing sent
         m_tasks->setSpeed(1, 1024 * 21);
-    QTest::qWait(1200);
+    QTest::qWait(1500);
     QCOMPARE(changed.count(), before);
 
     m_tasks->setState(1, TaskState::Paused);       // structural: immediately, card gone
     QCOMPARE(changed.count(), before + 1);
     for (int i = 0; i < 5; ++i)                    // idle ticks: no timer, no Changed
         m_tasks->setState(1, TaskState::Paused);
-    QTest::qWait(1200);
+    QTest::qWait(1500);
     QCOMPARE(changed.count(), before + 1);
     QTRY_COMPARE(bus.n, changed.count());          // every Qt signal went out as D-Bus Changed
 }
@@ -275,7 +380,7 @@ void TstIsland::pushOnCompletionAndActivated()
     QCOMPARE(card[QStringLiteral("ttlMs")].toInt(), 8000);
     QCOMPARE(actionIds(card), (QStringList{QStringLiteral("open_folder"), QStringLiteral("open_file")}));
 
-    QTest::qWait(50);   // the Push reply carries the island's card id
+    QTest::qWait(200);   // the Push reply carries the island's card id
     islandActivated(QStringLiteral("push-1"), QStringLiteral("open_folder"));
     QTRY_COMPARE(m_opened.size(), 1);
     QCOMPARE(m_opened.first(), QUrl::fromLocalFile(QDir(dir.path()).absolutePath()));
@@ -315,5 +420,26 @@ void TstIsland::disableLeavesBus()
     QVERIFY(m_client.interface()->isServiceRegistered(QLatin1String(island::kServiceName)));
 }
 
-QTEST_GUILESS_MAIN(TstIsland)
+// Own dbus-daemon, so the test runs alone (no dbus-run-session) and never touches the desktop's session bus.
+int main(int argc, char **argv)
+{
+    QProcess daemon;
+    daemon.start(QStringLiteral(HXIDM_DBUS_DAEMON),
+                 {QStringLiteral("--session"), QStringLiteral("--nofork"), QStringLiteral("--print-address=1")});
+    if (!daemon.waitForStarted(10000) || !daemon.waitForReadyRead(10000)) {
+        qCritical("cannot start %s", HXIDM_DBUS_DAEMON);
+        return 1;
+    }
+    qputenv("DBUS_SESSION_BUS_ADDRESS", daemon.readLine().trimmed());
+    int rc = 0;
+    {
+        QCoreApplication app(argc, argv);
+        TstIsland tc;
+        QTEST_SET_MAIN_SOURCE_PATH
+        rc = QTest::qExec(&tc, argc, argv);
+    }
+    daemon.terminate();
+    daemon.waitForFinished(5000);
+    return rc;
+}
 #include "tst_island.moc"

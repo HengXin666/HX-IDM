@@ -129,11 +129,17 @@ private slots:
         titles << QStringLiteral("子目录/a.mp4") << QStringLiteral("子目录/b.txt");
         for (int i = 30; i < 35; ++i)
             titles << QStringLiteral("f%1.bin").arg(i);
-        QStringList got;
-        for (const ResolvedItem &i : res.items)
-            got << i.title;
-        QCOMPARE(got, titles);
-        QCOMPARE(qfile.batchSizes, (QList<int>{30, 7}));
+        const auto titlesOf = [](const ResolveResult &rr) {
+            QStringList got;
+            for (const ResolvedItem &i : rr.items)
+                got << i.title;
+            return got;
+        };
+        QStringList inFolder;
+        for (const QString &t : titles)
+            inFolder << QStringLiteral("闪传_合集_ 第1期_/") + t;
+        QCOMPARE(titlesOf(res), inFolder);
+        QCOMPARE(qfile.batchSizes.mid(0, 2), (QList<int>{30, 7}));
 
         const ResolvedItem &a = res.items.at(30);
         QCOMPARE(a.url, server.url("/dl/u-a.mp4"));
@@ -145,6 +151,27 @@ private slots:
         QCOMPARE(a.extra.value("filesetId").toString(), QString::fromUtf8(FakeQFile::kFileset));
         QCOMPARE(res.items.first().size, 1000);
         QCOMPARE(res.items.last().url, server.url("/dl/u-f34.bin"));
+
+        // No folder when the share has no name or GetFileset fails; the files still resolve
+        qfile.filesetName = QString();
+        QCOMPARE(titlesOf(await(r->resolve(QUrl(share), {}))), titles);
+        qfile.filesetName = QStringLiteral(" .. ");
+        QCOMPARE(titlesOf(await(r->resolve(QUrl(share), {}))), titles);
+        qfile.filesetName = QStringLiteral("这个不能人声音露出来");
+        qfile.filesetFails = true;
+        const ResolveResult noSet = await(r->resolve(QUrl(share), {}));
+        QVERIFY2(noSet.error.isEmpty(), qPrintable(noSet.error));
+        QCOMPARE(titlesOf(noSet), titles);
+        qfile.filesetFails = false;
+        QCOMPARE(await(r->resolve(QUrl(share), {})).items.first().title, QStringLiteral("这个不能人声音露出来/f00.bin"));
+
+        // One file: its own name, no share folder, and no GetFileset call for a name that would not be used
+        const int setCalls = qfile.filesetCalls;
+        const ResolveResult solo = await(r->resolve(QUrl("https://qfile.qq.com/q/one1"), {}));
+        QVERIFY2(solo.error.isEmpty(), qPrintable(solo.error));
+        QCOMPARE(titlesOf(solo), QStringList{QStringLiteral("solo.mp4")});
+        QCOMPARE(solo.items.first().url, server.url("/dl/u-solo.mp4"));
+        QCOMPARE(qfile.filesetCalls, setCalls);
 
         const ResolveResult captcha = await(r->resolve(QUrl("https://qfile.qq.com/q/captcha"), {}));
         QVERIFY(captcha.items.isEmpty());

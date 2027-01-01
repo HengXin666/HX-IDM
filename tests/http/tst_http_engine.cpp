@@ -171,6 +171,31 @@ private slots:
         QVERIFY2(resent <= server.body.size() - savedDone + 1, qPrintable(QString::number(resent)));
     }
 
+    // pause() then start() in the same turn: the queued "paused" echo must not park the running download.
+    void pauseThenStartKeepsRunning()
+    {
+        RangeServer server(randomBytes(2 * 1024 * 1024, 11));
+        server.rateFor = [](qint64) { return 512 * 1024; };
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        auto run = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return run->job->progress().done > 128 * 1024; }, 15000));
+        run->job->pause();
+        run->job->start();   // before the event loop delivers the pause echo
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QVERIFY2(!run->states.contains(TaskState::Paused), "a stale Paused arrived after start()");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+
+        // A pause that stays a pause still reports it
+        RangeServer other(randomBytes(1024 * 1024, 12));
+        other.rateFor = [](qint64) { return 256 * 1024; };
+        QTemporaryDir dir2;
+        auto paused = launch(TaskSpec{.source = other.url(), .saveDir = dir2.path()});
+        QVERIFY(QTest::qWaitFor([&] { return paused->job->progress().done > 64 * 1024; }, 15000));
+        paused->job->pause();
+        QTRY_VERIFY(paused->states.contains(TaskState::Paused));
+    }
+
     void slowSegmentIsRescued()
     {
         RangeServer server(randomBytes(4 * 1024 * 1024, 5));

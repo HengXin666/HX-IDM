@@ -2,6 +2,8 @@
 #include "TaskManagerImpl.h"
 
 #include "Log.h"
+#include "MultiJob.h"
+#include "ResolvedItems.h"
 
 #include <QDir>
 
@@ -21,10 +23,17 @@ void TaskManagerImpl::runStage(TaskId id, quint64 generation)
         return;
     switch (t->rec.stage) {
     case PipelineStage::Resolve:
+        if (!t->items.isEmpty()) {   // this session's resolve, picked (resolveSelection) or paused while asking
+            if (autoSelects(t->snap().spec) || presetWanted(t->snap().spec))
+                runItemAccelerators(id, generation, 0);
+            else
+                fire(*t, StateEvent::RequireSelection);
+            return;
+        }
         runResolvers(id, generation, m_registry.resolversFor(QUrl(t->snap().spec.source)), 0, {});
         return;
     case PipelineStage::Accelerate:
-        runAccelerators(id, generation, m_registry.acceleratorsFor(t->snap().spec), 0);
+        runAccelerators(id, generation);
         return;
     case PipelineStage::Ready:
         startJob(*t);
@@ -69,12 +78,29 @@ void TaskManagerImpl::runResolvers(TaskId id, quint64 generation, QList<Resolver
                 runStage(id, generation);
                 return;
             }
-            t->items = res.items;
+            // Several files: one task downloads them all at once; files are dropped later from the files list
+            auto &snap = t->snap();
+            const auto preset = presetWanted(snap.spec);
             QList<FileEntry> files;
-            for (qsizetype i = 0; i < res.items.size(); ++i)
-                files.append(FileEntry{qint32(i), res.items[i].title, res.items[i].size, 0, true, 4});
-            t->snap().files = files;
-            fire(*t, StateEvent::RequireSelection);
+            QList<ResolvedItem> wantedItems;
+            for (qsizetype i = 0; i < res.items.size(); ++i) {
+                const bool wanted = !preset || preset->contains(qint32(i));
+                files.append(FileEntry{qint32(i), res.items[i].title, res.items[i].size, 0, wanted, wanted ? 4 : 0});
+                if (wanted)
+                    wantedItems.append(res.items[i]);
+            }
+            t->items = res.items;
+            snap.files = files;
+            snap.displayName = multiItemName(res.items);
+            snap.progress.total = multiItemTotal(wantedItems);
+            t->rec.resume.clear();
+            persist(*t);
+            // The caller asked to pick (autoSelect = false) and gave no pick up front: wait for resolveSelection
+            if (!autoSelects(snap.spec) && !preset) {
+                fire(*t, StateEvent::RequireSelection);
+                return;
+            }
+            runItemAccelerators(id, generation, 0);
         });
 }
 
@@ -95,39 +121,97 @@ void TaskManagerImpl::applyItem(Task &t, const ResolvedItem &item)
 {
     auto &s = t.snap();
     mergeItem(s.spec, item);
-    if (!item.title.isEmpty() && s.spec.fileName.isEmpty())
-        s.displayName = item.title;
+    if (s.spec.fileName.isEmpty()) {   // "Folder/file.mp4" saves as saveDir/Folder/file.mp4
+        placeItem(s.spec, item);
+        const QStringList parts = itemPathParts(item.title);
+        if (!s.spec.fileName.isEmpty())
+            s.displayName = s.spec.fileName;
+        else if (!parts.isEmpty())
+            s.displayName = parts.last();
+    }
     if (item.size >= 0)
         s.progress.total = item.size;
 }
 
-void TaskManagerImpl::runAccelerators(TaskId id, quint64 generation, QList<Accelerator *> accs, qsizetype index)
+void TaskManagerImpl::accelerate(TaskId id, quint64 generation, TaskSpec spec, QList<Accelerator *> accs,
+                                 qsizetype index, std::function<void(Task &, const TaskSpec &)> done)
 {
     Task *t = find(id);
-    if (!t || t->generation != generation)
+    if (!t || t->generation != generation || t->snap().state != TaskState::Resolving)
         return;
-    while (index < accs.size() && !accs[index]->applies(t->snap().spec))
+    while (index < accs.size() && !accs[index]->applies(spec))
         ++index;
     if (index >= accs.size()) {
-        t->rec.stage = PipelineStage::Ready;
-        persist(*t);
+        done(*t, spec);
+        return;
+    }
+    accs[index]->accelerate(spec).then(this, [=, this](const TaskSpec &out) {
+        accelerate(id, generation, out, accs, index + 1, done);
+    });
+}
+
+void TaskManagerImpl::runAccelerators(TaskId id, quint64 generation)
+{
+    Task *t = find(id);
+    if (!t)
+        return;
+    const TaskSpec spec = t->snap().spec;
+    accelerate(id, generation, spec, m_registry.acceleratorsFor(spec), 0,
+               [this, id, generation](Task &t, const TaskSpec &out) {
+                   const QString queue = t.snap().spec.queue;
+                   t.snap().spec = out;
+                   t.snap().spec.queue = queue;   // queue membership is ours, not an accelerator's
+                   t.rec.stage = PipelineStage::Ready;
+                   persist(t);
+                   runStage(id, generation);
+               });
+}
+
+// Each file of a multi-item task goes through the accelerators like a single task would (mirrors, direct links)
+void TaskManagerImpl::runItemAccelerators(TaskId id, quint64 generation, qsizetype index)
+{
+    Task *t = find(id);
+    if (!t || t->generation != generation || t->snap().state != TaskState::Resolving)
+        return;
+    if (index == 0)
+        t->plans = planItems(t->snap().spec, t->items);   // every item: files() keeps the resolver's indices
+    if (index >= t->plans.size()) {
+        t->rec.stage = PipelineStage::Ready;   // persisted by startJob together with the job's state
         runStage(id, generation);
         return;
     }
-    accs[index]->accelerate(t->snap().spec).then(this, [=, this](const TaskSpec &spec) {
-        Task *t = find(id);
-        if (!t || t->generation != generation)
-            return;
-        const QString queue = t->snap().spec.queue;
-        t->snap().spec = spec;
-        t->snap().spec.queue = queue;   // queue membership is ours, not an accelerator's
-        runAccelerators(id, generation, accs, index + 1);
-    });
+    const TaskSpec spec = t->plans[index].spec;
+    accelerate(id, generation, spec, m_registry.acceleratorsFor(spec), 0,
+               [this, id, generation, index](Task &t, const TaskSpec &out) {
+                   if (index >= t.plans.size())
+                       return;
+                   TaskSpec &plan = t.plans[index].spec;
+                   const TaskSpec before = plan;
+                   plan = out;
+                   plan.saveDir = before.saveDir;   // the plan's names are unique within the task
+                   plan.fileName = before.fileName;
+                   plan.queue = before.queue;
+                   runItemAccelerators(id, generation, index + 1);
+               });
 }
 
 void TaskManagerImpl::startJob(Task &t)
 {
     auto &s = t.snap();
+    if (!t.job && (!t.plans.isEmpty() || MultiJob::isState(t.rec.resume))) {
+        JobContext ctx{s.id, s.spec, t.plans.isEmpty() ? t.rec.resume : QByteArray(), &m_bandwidth,
+                       QDir(s.spec.saveDir).filePath(QStringLiteral(".hxidm/%1").arg(s.id.value))};
+        auto *job = new MultiJob(ctx, [this](const TaskSpec &spec) { return m_registry.engineFor(spec); }, t.plans);
+        for (const auto &f : s.files)   // choices made while no job ran
+            job->setFileWanted(f.index, f.wanted);
+        t.items.clear();
+        t.plans.clear();
+        t.rec.stage = PipelineStage::Ready;
+        s.engine = QStringLiteral("multi");
+        t.rec.resume = job->saveState();   // the file list survives a restart
+        t.job.reset(job);
+        connectJob(s.id, job);
+    }
     if (!t.job) {
         Engine *engine = m_registry.engineFor(s.spec);
         if (!engine) {
@@ -165,6 +249,10 @@ void TaskManagerImpl::dropJob(Task &t)
     if (!t.job)
         return;
     t.rec.resume = t.job->saveState();
+    t.snap().progress = t.job->progress();   // the last poll may be a beat behind
+    t.snap().progress.downSpeed = t.snap().progress.upSpeed = 0;
+    if (auto files = t.job->files(); !files.isEmpty())
+        t.snap().files = std::move(files);
     t.job.reset();
 }
 
@@ -209,10 +297,15 @@ void TaskManagerImpl::onJobState(TaskId id, TaskState s)
             onJobFinished(id);
         }
         break;
-    case TaskState::Paused:
-        if (fire(*t, StateEvent::Pause))
+    case TaskState::Paused: {
+        // Only a pause the engine made itself. pause() and a closing queue window already moved the task; their
+        // late echo must not turn a Queued (or restarted) task into Paused.
+        const TaskState now = t->snap().state;
+        if ((now == TaskState::Downloading || now == TaskState::Verifying || now == TaskState::Seeding)
+            && fire(*t, StateEvent::Pause))
             publish(TaskEvent::Kind::Paused, *t);
         break;
+    }
     default: break;   // Downloading is set by startJob; Failed arrives through failed()
     }
 }
@@ -235,8 +328,30 @@ void TaskManagerImpl::onJobSelection(TaskId id, const QList<FileEntry> &options)
     if (!t)
         return;
     t->items.clear();
-    t->snap().files = options;
-    fire(*t, StateEvent::RequireSelection);
+    QList<FileEntry> files = options;
+    QList<qint32> wanted;
+    const auto preset = presetWanted(t->snap().spec);
+    for (auto &f : files) {
+        if (preset)
+            f.wanted = preset->contains(f.index);
+        if (f.wanted)
+            wanted.append(f.index);
+    }
+    t->snap().files = files;
+    // Ask only when the caller wants to pick, or the engine cannot say what "everything" is (no default)
+    if (!autoSelects(t->snap().spec) || wanted.isEmpty()) {
+        fire(*t, StateEvent::RequireSelection);
+        return;
+    }
+    persist(*t);
+    QTimer::singleShot(0, this, [this, id, wanted, generation = t->generation] {
+        Task *t = find(id);
+        if (!t || t->generation != generation || !t->job)
+            return;
+        for (const auto &f : t->snap().files)
+            t->job->setFileWanted(f.index, wanted.contains(f.index));
+        t->job->start();
+    });
 }
 
 void TaskManagerImpl::onJobFailed(TaskId id, const TaskError &error)
@@ -252,6 +367,8 @@ void TaskManagerImpl::onJobFinished(TaskId id)
         return;
     t->rec.resume = t->job->saveState();
     t->snap().progress = t->job->progress();
+    if (auto files = t->job->files(); !files.isEmpty())
+        t->snap().files = std::move(files);
     if (t->snap().state == TaskState::Seeding) {
         persist(*t);   // payload done, keep seeding with the job alive
         return;
@@ -276,49 +393,35 @@ void TaskManagerImpl::resolveSelection(TaskId id, QList<qint32> wanted)
         failTask(*t, {TaskError::Kind::Cancelled, QStringLiteral("nothing selected"), false});
         return;
     }
-    if (t->items.isEmpty()) {   // engine-level selection: torrent files, HLS/DASH variant
-        for (auto &f : t->snap().files) {
+    if (!t->job && !t->items.isEmpty()) {   // a multi-item resolve waiting for the pick
+        QVariantList pick;
+        QList<ResolvedItem> picked;
+        for (auto &f : t->snap().files)
             f.wanted = wanted.contains(f.index);
-            if (t->job && !f.wanted)
-                t->job->setFileWanted(f.index, false);
+        for (qint32 i : wanted) {
+            pick.append(i);
+            if (i >= 0 && i < t->items.size())
+                picked.append(t->items[i]);
         }
-        for (qint32 i : wanted) {   // in the user's order: a variant job takes the first wanted index
-            if (t->job)
-                t->job->setFileWanted(i, true);
-        }
-        if (t->job && fire(*t, StateEvent::SelectFiles))
-            t->job->start();
-        else if (!t->job)
-            fire(*t, StateEvent::Requeue);
+        t->snap().spec.options.insert(QStringLiteral("wantedFiles"), pick);   // a restart resolves to the same pick
+        t->snap().progress.total = multiItemTotal(picked);
+        t->rec.stage = PipelineStage::Resolve;   // runStage goes on from t->items while they are in memory
+        fire(*t, StateEvent::Requeue);
         return;
     }
-    // Resolver-level: the first pick rewrites this task, every further pick becomes its own task.
-    QList<ResolvedItem> picks;
-    for (qint32 i : wanted) {
-        if (i >= 0 && i < t->items.size())
-            picks.append(t->items[i]);
+    for (auto &f : t->snap().files) {
+        f.wanted = wanted.contains(f.index);
+        if (t->job && !f.wanted)
+            t->job->setFileWanted(f.index, false);
     }
-    if (picks.isEmpty()) {
-        failTask(*t, {TaskError::Kind::Cancelled, QStringLiteral("nothing selected"), false});
-        return;
+    for (qint32 i : wanted) {   // in the user's order: a variant job takes the first wanted index
+        if (t->job)
+            t->job->setFileWanted(i, true);
     }
-    const TaskSpec base = t->snap().spec;
-    t->items.clear();
-    t->snap().files.clear();
-    applyItem(*t, picks.first());
-    t->rec.stage = PipelineStage::Accelerate;
-    fire(*t, StateEvent::Requeue);
-    for (qsizetype i = 1; i < picks.size(); ++i) {
-        TaskSpec child = base;
-        child.fileName.clear();
-        child.mirrors.clear();
-        mergeItem(child, picks[i]);
-        const TaskId childId = insertTask(child, PipelineStage::Accelerate, picks[i].title);
-        if (Task *c = find(childId); c && picks[i].size >= 0) {
-            c->snap().progress.total = picks[i].size;
-            persist(*c);
-        }
-    }
+    if (t->job && fire(*t, StateEvent::SelectFiles))
+        t->job->start();
+    else if (!t->job)
+        fire(*t, StateEvent::Requeue);
 }
 
 } // namespace hxidm::core
