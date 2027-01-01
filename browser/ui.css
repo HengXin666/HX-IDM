@@ -9,3 +9,6 @@ li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
 .options label { display: block; margin: 8px 0; }
 .options input[type="url"], .options input[type="password"], .options input[type="number"] { display: block; width: 320px; }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
+.options textarea { display: block; width: 420px; font: 12px ui-monospace, monospace; }
+.options .warn { padding: 8px; border: 1px solid #d98e04; border-radius: 6px; }
+.options details { margin: 8px 0; }

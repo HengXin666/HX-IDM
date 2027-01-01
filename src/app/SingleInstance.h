@@ -5,6 +5,7 @@
 //   inst.listen(); connect(&inst, &SingleInstance::received, ...);
 #pragma once
 
+#include <QJsonArray>
 #include <QObject>
 #include <QStringList>
 #include <optional>
@@ -17,6 +18,8 @@ struct InstanceRequest {
     bool show = false;
     bool hide = false;
     QStringList urls;
+    QJsonArray tasks;   // REST-style add bodies {url|urls, referer, cookie, userAgent, fileName}: browser handoffs
+
 
     QByteArray encode() const;   // one JSON line
     static std::optional<InstanceRequest> decode(const QByteArray &line);

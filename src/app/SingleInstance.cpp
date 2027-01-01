@@ -12,8 +12,10 @@ namespace hxidm::app {
 
 QByteArray InstanceRequest::encode() const
 {
-    const QJsonObject o{{QStringLiteral("show"), show}, {QStringLiteral("hide"), hide},
-                        {QStringLiteral("urls"), QJsonArray::fromStringList(urls)}};
+    QJsonObject o{{QStringLiteral("show"), show}, {QStringLiteral("hide"), hide},
+                  {QStringLiteral("urls"), QJsonArray::fromStringList(urls)}};
+    if (!tasks.isEmpty())
+        o.insert(QStringLiteral("tasks"), tasks);
     return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
 }
 
@@ -29,6 +31,9 @@ std::optional<InstanceRequest> InstanceRequest::decode(const QByteArray &line)
     for (const auto &u : o.value(QStringLiteral("urls")).toArray())
         if (const QString s = u.toString().trimmed(); !s.isEmpty())
             r.urls.append(s);
+    for (const auto &t : o.value(QStringLiteral("tasks")).toArray())
+        if (t.isObject())
+            r.tasks.append(t);
     return r;
 }
 

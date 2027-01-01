@@ -95,7 +95,7 @@ jobs:
           HXIDM_APPIMAGE_TOOLS: ${{ runner.temp }}/appimage-tools
         run: FETCHCONTENT_SOURCE_DIR_HXUIQT="${GITHUB_WORKSPACE}/_hxui" packaging/build-appimage.sh
 
-      - name: Smoke test (version, desktop entry, every page built and torn down, resident start)
+      - name: Smoke test (version, desktop entry, every page built and torn down, resident start, native host)
         run: |
           app="${PWD}/dist/HX-IDM-${VERSION}-x86_64.AppImage"
           # drop install-qt-action's Qt paths so only what the AppImage bundles is used
@@ -127,6 +127,18 @@ jobs:
           if grep -E 'hxidm\.plugin: plugin .* failed' resident.log; then
             echo "::error::a bundled plugin failed to load"; exit 1
           fi
+          # browser native messaging, the way Firefox runs it: install into the scratch HOME, then the host must start
+          # HX-IDM hidden and hand it a download over the single-instance socket (REST on only to read the task back)
+          mkdir -p "${XDG_CONFIG_HOME}/HX"
+          printf '[api]\nenabled=true\nport=17899\ntoken=native-smoke\n' > "${XDG_CONFIG_HOME}/HX/HX-IDM.conf"
+          APPS_DIR="${scratch}/Apps" SYSTEMCTL=false packaging/install-appimage.sh "${app}"
+          set +e
+          dbus-run-session -- python3 packaging/native-host-smoke.py \
+            "${HOME}/.mozilla/native-messaging-hosts/org.hx.idm.json" hx-idm@hengxin666 17899 native-smoke
+          rc=$?
+          pkill -f 'hxidm --start-hidden'
+          set -e
+          [ "${rc}" -eq 0 ] || { echo "::error::native messaging host smoke test failed"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

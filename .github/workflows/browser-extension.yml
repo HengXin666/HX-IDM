@@ -1,0 +1,93 @@
+# HX-IDM browser extension (browser/): plain node tests of the background against a fake browser API, web-ext lint,
+# the Firefox .xpi and the Chromium .zip as artifacts (browser/build.sh). Unsigned: Firefox release only keeps an
+# unsigned .xpi until restart (about:debugging).
+# Signing (opt-in): the "sign" job runs only when the repository secrets AMO_JWT_ISSUER and AMO_JWT_SECRET exist, on a
+# push to main, a v* tag or a manual run with sign=true. It signs as an unlisted (self-distributed) add-on on
+# addons.mozilla.org; the signed .xpi installs permanently from about:addons -> Install Add-on From File.
+# Each signed upload needs a new version: the run number is appended (0.2.0 -> 0.2.0.<run>).
+name: browser-extension
+
+on:
+  pull_request:
+    paths: ["browser/**", "packaging/install-appimage.sh", ".github/workflows/browser-extension.yml"]
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["browser/**", ".github/workflows/browser-extension.yml"]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the .xpi on addons.mozilla.org (unlisted); needs AMO_JWT_ISSUER / AMO_JWT_SECRET secrets
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Background tests (node --test, fake browser API)
+        run: node --test browser/test/*.test.js
+      - name: Lint and package (web-ext)
+        run: browser/build.sh
+      - name: Native host manifests from install-appimage.sh (scratch HOME, fake AppImage)
+        run: |
+          scratch="$(mktemp -d)"
+          # a type 2 AppImage carries "AI\x02" at offset 8; an ELF with those padding bytes set passes the check
+          cp /bin/true "${scratch}/HX-IDM-0.0.0-x86_64.AppImage"
+          printf 'AI\002' | dd of="${scratch}/HX-IDM-0.0.0-x86_64.AppImage" bs=1 seek=8 conv=notrunc status=none
+          HOME="${scratch}/home" XDG_CONFIG_HOME="${scratch}/config" XDG_DATA_HOME="${scratch}/data" \
+            APPS_DIR="${scratch}/Apps" SYSTEMCTL=false packaging/install-appimage.sh "${scratch}/HX-IDM-0.0.0-x86_64.AppImage"
+          m="${scratch}/home/.mozilla/native-messaging-hosts/org.hx.idm.json"
+          jq -e --arg p "${scratch}/data/hx-idm/native-host" \
+            '.name == "org.hx.idm" and .type == "stdio" and .path == $p and .allowed_extensions == ["hx-idm@hengxin666"]' "${m}"
+          id="$(jq -r '.browser_specific_settings.gecko.id' browser/manifest.json)"
+          [ "${id}" = "hx-idm@hengxin666" ] || { echo "::error::gecko id ${id} does not match the host manifest"; exit 1; }
+          grep -q -- '--native-messaging "$@"' "${scratch}/data/hx-idm/native-host"
+          test -x "${scratch}/data/hx-idm/native-host"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hx-idm-browser-extension
+          path: |
+            dist/browser/*.xpi
+            dist/browser/*.zip
+
+  sign:
+    needs: build
+    if: >-
+      github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.sign)
+    runs-on: ubuntu-24.04
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - name: Skip without AMO credentials
+        if: env.AMO_JWT_ISSUER == '' || env.AMO_JWT_SECRET == ''
+        run: echo "AMO_JWT_ISSUER / AMO_JWT_SECRET are not set; the .xpi stays unsigned" >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/checkout@v4
+        if: env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+      - uses: actions/setup-node@v4
+        if: env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+        with:
+          node-version: 22
+      - name: Sign (unlisted)
+        if: env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+        run: |
+          stage="$(browser/build.sh --stage)"
+          version="$(jq -r .version "${stage}/manifest.json").${GITHUB_RUN_NUMBER}"
+          jq --arg v "${version}" '.version = $v' "${stage}/manifest.json" > "${stage}/m.json" && mv "${stage}/m.json" "${stage}/manifest.json"
+          npx --yes web-ext@8 sign --channel unlisted --source-dir "${stage}" --artifacts-dir dist/browser/signed \
+            --api-key "${AMO_JWT_ISSUER}" --api-secret "${AMO_JWT_SECRET}" --approval-timeout 900000
+          ls -l dist/browser/signed
+          echo "signed hx-idm ${version}" >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@v4
+        if: env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+        with:
+          name: hx-idm-firefox-signed
+          path: dist/browser/signed/*.xpi

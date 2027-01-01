@@ -6,16 +6,30 @@
 </head>
 <body class="options">
   <h1>HX-IDM 设置</h1>
+  <p id="permission" class="warn" hidden>
+    还没有授予「访问所有网站」权限: 带登录的下载拿不到 cookie, 也没法收集页面链接。
+    <button id="grant">授予权限</button>
+  </p>
   <label><input type="checkbox" id="enabled" /> 接管浏览器下载</label>
-  <label><input type="checkbox" id="preferNative" /> 优先使用本地消息 (org.hx.idm)</label>
-  <label>API 地址 <input type="url" id="apiUrl" placeholder="http://127.0.0.1:17800" /></label>
-  <label>访问令牌 <input type="password" id="token" autocomplete="off" /></label>
-  <label>小于此大小不接管 (KB) <input type="number" id="minSizeKb" min="0" /></label>
+  <label><input type="checkbox" id="captureMagnet" /> 点击磁力链接 (magnet:) 时交给 HX-IDM</label>
+  <label><input type="checkbox" id="includePrivate" /> 也接管隐私窗口里的下载</label>
+  <label>小于此大小不接管 (KB, 0 = 都接管) <input type="number" id="minSizeKb" min="0" /></label>
+  <label>不接管 (每行一条: <code>.exe</code> 扩展名, <code>example.com</code> 或 <code>*.example.com</code> 站点,
+    <code>https://a.example/path/*</code> 地址前缀; <code>#</code> 开头是注释)
+    <textarea id="exclude" rows="6" spellcheck="false"></textarea></label>
+  <details>
+    <summary>连接</summary>
+    <label><input type="checkbox" id="preferNative" /> 优先使用本地消息 (org.hx.idm, 推荐)</label>
+    <label>REST API 地址 (备用) <input type="url" id="apiUrl" placeholder="http://127.0.0.1:17800" /></label>
+    <label>REST 访问令牌 <input type="password" id="token" autocomplete="off" /></label>
+  </details>
   <div class="actions">
     <button id="save">保存</button>
     <button id="test">测试连接</button>
   </div>
   <pre id="status" class="muted"></pre>
+  <p class="muted">HX-IDM 收不到时, 下载照常由浏览器完成。Alt+单击链接可绕过接管。</p>
+  <script src="core.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

@@ -365,7 +365,7 @@ private slots:
 
         QVERIFY(api::isNativeMessagingLaunch({"hxidm", "--native-messaging"}));
         QVERIFY(api::isNativeMessagingLaunch({"hxidm", "chrome-extension://abcdef/", "--parent-window=0"}));
-        QVERIFY(api::isNativeMessagingLaunch({"hxidm", "/home/u/.mozilla/native-messaging-hosts/org.hx.idm.json", "hxidm@hx.org"}));
+        QVERIFY(api::isNativeMessagingLaunch({"hxidm", "/home/u/.mozilla/native-messaging-hosts/org.hx.idm.json", "hx-idm@hengxin666"}));
         QVERIFY(!api::isNativeMessagingLaunch({"hxidm", "https://example.com/a.zip"}));
     }
 

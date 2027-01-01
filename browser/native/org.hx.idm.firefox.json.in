@@ -3,5 +3,5 @@
   "description": "HX-IDM native messaging host",
   "path": "@HXIDM_PATH@",
   "type": "stdio",
-  "allowed_extensions": ["hxidm@hx.org"]
+  "allowed_extensions": ["hx-idm@hengxin666"]
 }
