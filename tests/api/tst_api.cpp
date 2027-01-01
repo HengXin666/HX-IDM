@@ -4,6 +4,8 @@
 #include <nativehost.h>
 #include <taskjson.h>
 
+#include <hxidm/version.h>
+
 #include <QBuffer>
 #include <QEventLoop>
 #include <QJsonArray>
@@ -12,6 +14,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
@@ -205,6 +208,27 @@ private slots:
         const auto spec = rest("GET", "/api/v1/openapi.json").json().toObject();
         QCOMPARE(spec["openapi"].toString(), QStringLiteral("3.1.0"));
         QVERIFY(spec["paths"].toObject().contains("/api/v1/tasks/{id}/selection"));
+    }
+
+    // one version everywhere: project(VERSION) from CMake (passed in by tests/api/CMakeLists.txt) + the git build id
+    void versionIsProjectVersionPlusBuildId()
+    {
+        const QString project = QStringLiteral(HXIDM_PROJECT_VERSION);
+        const QString full = project + u'-' + QStringLiteral(HXIDM_BUILD_ID);
+        QCOMPARE(QStringLiteral(HXIDM_VERSION), project);
+        QCOMPARE(QStringLiteral(HXIDM_VERSION_FULL), full);
+        if (QStringLiteral(HXIDM_BUILD_ID) != QLatin1String("unknown"))
+            QVERIFY(QRegularExpression(QStringLiteral(R"(^r\d+\+g[0-9a-f]{7,}(\.dirty)?$)"))
+                        .match(QStringLiteral(HXIDM_BUILD_ID)).hasMatch());
+        QCOMPARE(rest("GET", "/ping").json()["version"].toString(), full);
+        QCOMPARE(rest("GET", "/api/v1/info").json()["version"].toString(), full);
+        QCOMPARE(rest("GET", "/api/v1/openapi.json").json()["info"]["version"].toString(), full);
+        QCOMPARE(rpc("aria2.getVersion", {})["result"]["hxidm"].toString(), full);
+
+        QProcess cli;
+        cli.start(QStringLiteral(HXIDM_CLI_PATH), {QStringLiteral("--version")});
+        QVERIFY(cli.waitForFinished(10000));
+        QCOMPARE(QString::fromUtf8(cli.readAllStandardOutput()).trimmed(), QStringLiteral("hxidm-cli ") + full);
     }
 
     void selectionKindByEngine()

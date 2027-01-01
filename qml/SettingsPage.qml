@@ -391,8 +391,10 @@ Page {
                     sec: 5
                     title: qsTr("关于 HX-IDM")
                     SetRow { iconName: "package"; words: "about version 版本"
-                          title: qsTr("版本 %1").arg(Qt.application.version)
-                          text: qsTr("多协议下载管理器：HTTP 多线程、BT / 磁力、HLS / DASH、插件解析网盘")
+                          title: qsTr("版本 %1").arg(build.full)
+                          text: (build.commit ? qsTr("提交 %1%2").arg(build.commit).arg(build.dirty ? qsTr("（含未提交改动）") : "")
+                                              : qsTr("没有 git 信息的构建")) + " · "
+                                + qsTr("多协议下载管理器：HTTP 多线程、BT / 磁力、HLS / DASH、插件解析网盘")
                           Button { size: "sm"; kind: "outline"; iconName: "external-link"; text: qsTr("项目主页")
                                    onClicked: Qt.openUrlExternally("https://github.com/HengXin666/HX-IDM") } }
                     SetRow { divider: true; iconName: "circle-alert"; words: "bug issue 反馈 问题"

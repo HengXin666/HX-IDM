@@ -1,6 +1,7 @@
 // The app's models and controller over the real DemoTaskManager: what the sidebar counts, what the filters show,
 // what a batch add creates, the TXT export on disk, and the pure formatting helpers.
 #include "AppController.h"
+#include "BuildInfo.h"
 #include "DemoTaskManager.h"
 #include "PluginListModel.h"
 #include "ShareText.h"
@@ -36,6 +37,23 @@ class TstAppModels : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() { DemoResolver::delayMs = 0; }   // previewArrivesLater turns it back on
+
+    // the sidebar and 设置 → 关于 show project(VERSION) from CMake and the git build id
+    void buildInfoIsProjectVersion()
+    {
+        const QVariantMap b = buildInfo();
+        const QString project = QStringLiteral(HXIDM_PROJECT_VERSION);
+        QCOMPARE(b["version"].toString(), project);
+        QCOMPARE(b["full"].toString(), project + u'-' + b["id"].toString());
+        const QString rev = b["rev"].toString();
+        if (rev.isEmpty()) {
+            QCOMPARE(b["id"].toString(), QStringLiteral("unknown"));
+            QCOMPARE(b["short"].toString(), u'v' + project);
+        } else {
+            QVERIFY(b["id"].toString().startsWith(u'r' + rev + QStringLiteral("+g") + b["commit"].toString()));
+            QCOMPARE(b["short"].toString(), QStringLiteral("v%1 · r%2").arg(project, rev));
+        }
+    }
 
     void seriesTitles()
     {

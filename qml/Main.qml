@@ -88,8 +88,17 @@ AppWindow {
     }
 
     sidebar: Sidebar {
+        id: sidebar
         appName: "HX-IDM"
-        appVersion: "v" + Qt.application.version
+        appVersion: build.short   // "v0.2.0 · r123": project(VERSION) + git, src/app/BuildInfo.h
+        // the app icon (packaging/icons, bundled as :/icons/hx-idm-<size>.png) at the size closest above 36 px * DPR
+        appIcon: "qrc:/icons/hx-idm-" + ([48, 64, 128, 256, 512].find(s => s >= 36 * Screen.devicePixelRatio) || 512) + ".png"
+        // the icon is already a rounded square: no circle crop. HxUi's Sidebar has no switch for that yet
+        // (proposed upstream: Sidebar.appIconRound), so reach the header Avatar, the first item of headerExtra.
+        Component.onCompleted: {
+            const avatar = sidebar.headerExtra[0]
+            if (avatar && avatar.round !== undefined) avatar.round = false
+        }
 
         SidebarSection { text: qsTr("下载") }
         SidebarItem { text: qsTr("全部"); iconName: "layers"; count: win.counts.all || 0

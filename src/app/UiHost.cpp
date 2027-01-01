@@ -1,6 +1,7 @@
 #include "UiHost.h"
 
 #include "AppController.h"
+#include "BuildInfo.h"
 #include "AppSettings.h"
 #include "FilePicker.h"
 
@@ -32,6 +33,7 @@ bool UiHost::create()
 {
     engine_ = std::make_unique<QQmlApplicationEngine>();
     engine_->rootContext()->setContextProperty(QStringLiteral("app"), app_);
+    engine_->rootContext()->setContextProperty(QStringLiteral("build"), buildInfo());
     engine_->rootContext()->setContextProperty(QStringLiteral("picker"), new FilePicker(engine_.get()));
     engine_->setInitialProperties({{QStringLiteral("shooting"), options_.shooting},
                                    {QStringLiteral("trayAvailable"), options_.trayAvailable},

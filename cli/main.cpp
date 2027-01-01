@@ -2,6 +2,8 @@
 // Env: HXIDM_URL (default http://127.0.0.1:17800), HXIDM_TOKEN. Exit codes: 0 ok, 1 error, 2 usage, 3 auth.
 #include "commands.h"
 
+#include <hxidm/version.h>
+
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QUrl>
@@ -12,7 +14,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("hxidm-cli"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(HXIDM_VERSION_FULL));   // cmake/HxidmVersion.cmake
 
     QCommandLineParser p;
     p.setApplicationDescription(QStringLiteral(

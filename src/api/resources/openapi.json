@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "HX-IDM management API",
-  "version": "0.1.0",
+  "version": "set at runtime from project(VERSION), see /api/v1/info",
   "description": "REST management API of HX-IDM. Default http://127.0.0.1:17800. Auth: Authorization: Bearer <token> or X-HXIDM-Token."
  },
  "servers": [
