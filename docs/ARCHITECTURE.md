@@ -76,6 +76,26 @@ from them exactly and still charges moved bytes to the buckets so http and bt sh
   - A plugin module carries its own copy of the contract moc (`hxidm_contract_moc` is built PIC for that).
   - Example: `plugins/quark` (夸克网盘分享: save → link → download → clean only the saved fids), docs/plugins/quark.md.
 
+### 4.1 Direct-link upstreams (h1)
+
+A resolver / accelerator that needs someone's server to get a direct link declares it: `Plugin::upstreams()` (C++)
+or `"upstreams"` in manifest.json (script), each `{id, name, url, kind, note, probe}` with kind `official-api`
+(the site's own API), `needs-login` (its own API with the user's cookie) or `third-party-parse` (someone else's
+parse server: opt-in, labelled, never probed in the background). Health is `UpstreamHealth`
+可用 Ok / 不可用 Down / 需登录 NeedsLogin / 限流 RateLimited / 未知 Unknown.
+
+- Check: the plugin's own `probeUpstream(id)` (script: exported `probe(id)` returning `"ok"` or
+  `{health, error}`), else the host runs the declared HTTP `probe` with the plugin's cookie and classifies it
+  (network error / 5xx → Down, 429 or `rateLimitPattern` → RateLimited, 401 / 403 or `loginPattern` → NeedsLogin,
+  `okPattern` missing → Down, else Ok). `PluginHost::probeUpstream`, `upstreams()`, `upstreamPluginFor(url)`.
+- Schedule: `plugin::UpstreamMonitor` checks on demand (全部检查, per plugin, the new-task dialog on a matching
+  link that was never checked) and in the background only while the window is shown (`UiHost::shownChanged`):
+  one single-shot timer to the next due upstream, every 30 min each. Window gone = no timer
+  (docs/perf-resident.md).
+- UI: `app.upstreams` (UpstreamListModel) → 插件 page / 设置 › 插件 card 解析插件 · 直链上游; the new-task dialog
+  shows a status dot for the plugin that takes the pasted link.
+- Plugin IID is `org.hx.idm.Plugin/1.1` since the vtable grew.
+
 ## 5. Core (src/core, owner W3)
 
 TaskManager impl, TaskStateMachine, Store (QtSql SQLite WAL, schema migrations), named queues with `maxActive`,

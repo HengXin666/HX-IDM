@@ -22,6 +22,8 @@ public:
     QList<Resolver *> resolvers() override;
     QList<Accelerator *> accelerators() override;
     QList<Hook *> hooks() override;
+    QList<Upstream> upstreams() const override { return m_manifest.upstreams; }
+    std::optional<QFuture<UpstreamStatus>> probeUpstream(const QString &upstreamId) override;   // main.js probe(id), if exported
     int priority() const { return m_manifest.priority; }
 
 private:

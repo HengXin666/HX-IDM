@@ -7,7 +7,7 @@
 | 脚本插件 | 一个目录: `manifest.json` + `main.js`, 跑在 QJSEngine 里 | 站点解析, 网盘直链, 镜像规则, 大部分扩展 |
 | C++ 插件 | Qt 插件动态库 (`.so` / `.dll` / `.dylib`), 实现 `hxidm::Plugin` | 新协议引擎, 要用原生库或高性能的场景 |
 
-搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.0` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
+搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.1` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
 
 插件可在运行时启用 / 禁用 / 重新加载 / 修改设置 (设置页由 `settings` schema 自动生成, 持久化在数据库里). 插件出错 (语法错误, 抛异常, 超时, 死循环) 只会让这次调用失败, 不会拖垮程序.
 
@@ -82,6 +82,7 @@ function* resolve(url, headers) {
 |---|---|---|---|
 | `resolve(url, headers)` | resolver | 页面 / 分享链接, 浏览器带来的请求头 (`{Cookie, Referer, ...}`) | `{items: [...], error?, needsLogin?}` 或直接 `[...]` |
 | `accelerate(spec)` | accelerator | 任务描述 `{source, saveDir, fileName, queue, engine, headers, mirrors, options}` | 修改后的 spec (只改需要改的字段; 出错时原 spec 不变) |
+| `probe(upstreamId)` | 任意 | `upstreams` 里的 id | `"ok"` / `"needs-login"` ... 或 `{health, error}`, 见下文 |
 | `onEvent(event)` | hook | `{kind: added/started/paused/completed/failed/removed, task: {id, name, state, engine, spec, total, done, error}}` | 忽略 |
 
 `items` 每一项:
@@ -97,6 +98,33 @@ function* resolve(url, headers) {
 | `extra` | 任意附加信息: 清晰度, 时长, 过期时间 ... |
 
 `needsLogin: true` 表示需要用户在设置里填凭据, 界面会引导到该插件的设置页.
+
+### 直链上游与健康检查 (`upstreams`, `probe`)
+
+插件取直链要靠的服务器在 manifest 里声明, 插件页 "解析插件 · 直链上游" 和新建任务对话框会显示它们的状态
+(可用 / 不可用 / 需登录 / 限流 / 未知, 上次检查时间和原因). 窗口打开时后台每 30 分钟查一次, 关窗后完全不查.
+
+```json
+"upstreams": [
+  { "id": "drive", "name": "夸克网盘官方 API", "url": "https://drive.quark.cn", "kind": "needs-login",
+    "note": "转存和取直链都走官方接口",
+    "probe": { "url": "/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=0&_page=1&_size=1",
+               "cookieDomain": "quark.cn", "loginPattern": "31001|require login" } }
+]
+```
+
+| 字段 | 说明 |
+|---|---|
+| `kind` | `official-api` 网站自己的接口; `needs-login` 网站自己的接口 + 用户登录 cookie; `third-party-parse` 第三方解析服务器: 只能做成用户手动开启的选项并写清楚 (链接会发给第三方), 后台从不检查它 |
+| `probe.url` | 相对 `url` 解析. 要便宜: 一个账号信息或列一项的接口 |
+| `probe.cookieDomain` | 带上插件设置里 `cookies[域名]` (没有则 `cookie`) |
+| `probe.loginPattern` / `rateLimitPattern` / `okPattern` | 对响应体的正则 |
+
+判定: 网络错误 / 5xx → 不可用, 429 或 `rateLimitPattern` → 限流, 401 / 403 或 `loginPattern` → 需登录,
+设了 `okPattern` 却没匹配 → 不可用, 其余 2xx/3xx → 可用. 需要更复杂的判断 (比如用 `hx.cookies` 读到的 cookie)
+就在 main.js 导出 `probe(upstreamId)`, 返回 `"ok" | "down" | "needs-login" | "rate-limited" | "unknown"` 或
+`{health, error}`; 导出了 `probe` 就不再用声明式 `probe`. 没有 cookie 时直接返回 needs-login, 不要发请求.
+C++ 插件实现 `Plugin::upstreams()` / `probeUpstream()`.
 
 ### hx API
 

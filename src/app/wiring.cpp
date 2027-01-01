@@ -12,6 +12,7 @@
 #include <http.h>
 #include <media.h>
 #include <plugin/pluginhost.h>
+#include <plugin/upstreammonitor.h>
 #include <rss.h>
 
 #include <QDir>
@@ -35,6 +36,7 @@ struct AppRuntime::Impl {
     core::TaskManagerImpl *core = nullptr;
     std::unique_ptr<StorePluginSettings> pluginStore;
     std::unique_ptr<plugin::PluginHost> plugins;
+    std::unique_ptr<plugin::UpstreamMonitor> upstreams;
     std::unique_ptr<rss::RssService> rss;
     std::unique_ptr<api::ApiServer> api;
     std::unique_ptr<island::IslandProvider> island;
@@ -178,6 +180,8 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
     for (const auto &p : d.plugins->plugins())   // the 插件 page shows what the host actually did
         settings->setValue(QStringLiteral("plugins/%1/enabled").arg(p.info.id), p.enabled);
     connect(d.plugins.get(), &plugin::PluginHost::pluginsChanged, rt.get(), &AppRuntime::pluginsChanged);
+    d.upstreams = std::make_unique<plugin::UpstreamMonitor>(*d.plugins);
+    connect(d.upstreams.get(), &plugin::UpstreamMonitor::changed, rt.get(), &AppRuntime::upstreamsChanged);
     connect(d.plugins.get(), &plugin::PluginHost::logMessage, rt.get(),
             [](const QString &id, const QString &msg) { qCInfo(lcWiring).noquote() << id << msg; });
 
@@ -222,6 +226,31 @@ AppPluginHost AppRuntime::pluginHost()
     host.setEnabled = [h](const QString &id, bool on) { h->setEnabled(id, on); };
     host.configure = [h](const QString &id, const QJsonObject &s) { h->configure(id, s); };
     return host;
+}
+
+AppUpstreams AppRuntime::upstreams()
+{
+    if (d->demo)
+        return demoUpstreams();
+    plugin::UpstreamMonitor *mon = d->upstreams.get();
+    plugin::PluginHost *host = d->plugins.get();
+    AppUpstreams out;
+    out.rows = [mon] {
+        QList<AppUpstreamRow> rows;
+        for (const plugin::UpstreamRow &r : mon->rows())
+            rows << AppUpstreamRow{r.source.pluginId, r.source.pluginName, r.source.pluginEnabled, r.source.upstream,
+                                   r.status, r.checking};
+        return rows;
+    };
+    out.check = [mon](const QString &id) { id.isEmpty() ? mon->check() : mon->checkPlugin(id); };
+    out.pluginFor = [host](const QUrl &url) { return host->upstreamPluginFor(url); };
+    return out;
+}
+
+void AppRuntime::setUpstreamChecksActive(bool active)
+{
+    if (d->upstreams)
+        d->upstreams->setActive(active);
 }
 
 } // namespace hxidm::app
