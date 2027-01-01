@@ -41,6 +41,9 @@ private slots:
     void oldSelectingTaskStillAsks();
     void presetKeepsVariantChoice();
     void connectionsSplitAcrossFiles();
+    void budgetGoesToTheFilesStillMoving();
+    void nextFileStartsDuringTheTail();
+    void speedIsMeasuredOverAWindow();
     void nestedChoiceTakesEngineDefault();
 
 private:
@@ -401,8 +404,77 @@ void TstMultiTask::connectionsSplitAcrossFiles()
     s.options.insert("maxConnections", 8);
     const TaskId id = m->add(s);
     QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Completed), 5000);
-    QCOMPARE(m_engine.stats.specs[0].options.value("maxConnections").toInt(), 8 / MultiJob::kParallel);
+    // budget 8 x parallelFiles, both files move: half each, not 8 / kParallel
+    QCOMPARE(m_engine.stats.specs[0].options.value("maxConnections").toInt(), 8 * MultiJob::kParallel / 2);
+    QCOMPARE(m_engine.stats.specs[1].options.value("maxConnections").toInt(), 8 * MultiJob::kParallel / 2);
     QCOMPARE(m->task(id)->spec.options.value("maxConnections").toInt(), 8);
+}
+
+// Three small files finish fast; the large one left alone gets the whole budget (capped at 32 per file).
+void TstMultiTask::budgetGoesToTheFilesStillMoving()
+{
+    const qint64 mib = 1024 * 1024;
+    m_resolver.items = {ResolvedItem{"F/a.bin", QStringLiteral("test://cdn/a?size=%1").arg(mib), mib},
+                        ResolvedItem{"F/b.bin", QStringLiteral("test://cdn/b?size=%1").arg(mib), mib},
+                        ResolvedItem{"F/c.bin", QStringLiteral("test://cdn/c?size=%1").arg(mib), mib},
+                        ResolvedItem{"F/d.bin", QStringLiteral("test://cdn/d?size=%1").arg(400 * mib), 400 * mib}};
+    m_engine.stats.chunk = 256 * 1024;
+    auto m = make();
+    auto s = spec("test://page.test/share");
+    s.options.insert("maxConnections", 4);
+    const TaskId id = m->add(s);
+    QTRY_VERIFY_WITH_TIMEOUT(m_engine.stats.specs.size() == 4, 5000);
+    QCOMPARE(m_engine.stats.specs[0].options.value("maxConnections").toInt(), 4);   // 12 over 3 files
+    QTRY_COMPARE_WITH_TIMEOUT(m_engine.stats.connections.value(QStringLiteral("test://cdn/d?size=%1").arg(400 * mib)),
+                              12, 5000);
+    QVERIFY(m_engine.stats.maxRunning <= 2 * MultiJob::kParallel);
+    m->remove(id, false);
+}
+
+// One file at a time: the next file's job starts while the current one is in its last bytes, not after it.
+void TstMultiTask::nextFileStartsDuringTheTail()
+{
+    const qint64 mib = 1024 * 1024;
+    m_resolver.items = {ResolvedItem{"F/a.bin", QStringLiteral("test://cdn/a?size=%1").arg(16 * mib), 16 * mib},
+                        ResolvedItem{"F/b.bin", QStringLiteral("test://cdn/b?size=%1").arg(16 * mib), 16 * mib},
+                        ResolvedItem{"F/c.bin", QStringLiteral("test://cdn/c?size=%1").arg(16 * mib), 16 * mib}};
+    m_engine.stats.chunk = 64 * 1024;
+    auto m = make();
+    auto s = spec("test://page.test/share");
+    s.options.insert("parallelFiles", 1);
+    const TaskId id = m->add(s);
+    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Completed), 20000);
+    QCOMPARE(m_engine.stats.created, 3);
+    QCOMPARE(m_engine.stats.maxRunning, 2);   // one moving file plus the next one overlapping its tail
+}
+
+// The engine reports no speed (or a jumpy one); the task shows what the files moved over the last seconds and
+// does not drop to zero when one file hands over to the next.
+void TstMultiTask::speedIsMeasuredOverAWindow()
+{
+    const qint64 mib = 1024 * 1024;
+    m_resolver.items.clear();
+    for (int i = 0; i < 6; ++i)
+        m_resolver.items.append(ResolvedItem{QStringLiteral("F/%1.bin").arg(i),
+                                             QStringLiteral("test://cdn/%1?size=%2").arg(i).arg(2 * mib), 2 * mib});
+    m_engine.stats.chunk = 16 * 1024;
+    auto m = make();
+    auto s = spec("test://page.test/share");
+    s.options.insert("parallelFiles", 1);
+    const TaskId id = m->add(s);
+    QTRY_VERIFY_WITH_TIMEOUT(m->task(id)->progress.downSpeed > 0, 5000);
+    QList<qint64> seen;
+    while (STATE(m, id) == S(Downloading) && m->task(id)->progress.done < 9 * mib) {
+        QTest::qWait(50);
+        seen.append(m->task(id)->progress.downSpeed);
+    }
+    QVERIFY(seen.size() > 10);
+    QList<qint64> sorted = seen;
+    std::sort(sorted.begin(), sorted.end());
+    const qint64 median = sorted[sorted.size() / 2];
+    QVERIFY(median > 0);
+    QVERIFY2(sorted.first() * 4 >= median, qPrintable(QStringLiteral("min %1 median %2").arg(sorted.first()).arg(median)));
+    m->remove(id, false);
 }
 
 void TstMultiTask::nestedChoiceTakesEngineDefault()
