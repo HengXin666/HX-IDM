@@ -123,6 +123,30 @@ private slots:
         QCOMPARE(quint8(p.map.levels[99]), quint8(255));
     }
 
+    // A server that limits each connection (Connection: close, one range per socket): N segments, N times the speed.
+    void throughputScalesWithConnections()
+    {
+        const auto rate = [](int connections, qint64 size, quint32 seed) {
+            RangeServer server(randomBytes(size, seed));
+            server.rateFor = [](qint64) { return 1024 * 1024; };
+            QTemporaryDir dir;
+            TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+            spec.options = {{QStringLiteral("maxConnections"), connections}};
+            QElapsedTimer clock;
+            clock.start();
+            auto run = launch(spec);
+            const bool ok = waitEnd(*run, 60000)
+                            && sha256(readFile(dir.filePath(QStringLiteral("file.bin")))) == sha256(server.body);
+            const double mib = ok ? double(size) / (1024 * 1024) / (clock.elapsed() / 1000.0) : 0;
+            qInfo("%d connections at 1 MiB/s each: %.2f MiB/s", connections, mib);
+            return mib;
+        };
+        const double one = rate(1, 2 * 1024 * 1024, 21);
+        const double eight = rate(8, 12 * 1024 * 1024, 22);
+        QVERIFY(one > 0 && eight > 0);
+        QVERIFY2(eight >= 4 * one, qPrintable(QStringLiteral("%1 vs %2").arg(one).arg(eight)));
+    }
+
     void checksumMismatchFails()
     {
         RangeServer server(randomBytes(64 * 1024, 2));

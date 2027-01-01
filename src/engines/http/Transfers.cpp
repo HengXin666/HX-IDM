@@ -49,6 +49,8 @@ void Downloader::startTransfer(int index)
     t->easy.reset(curl_easy_init());
     CURL *e = t->easy.get();
     applyCommon(e, url, opts_, t->headers.get());
+    if (isHttpUrl(url))
+        curl_easy_setopt(e, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_1_1));   // see CURLMOPT_PIPELINING in run()
     curl_easy_setopt(e, CURLOPT_ERRORBUFFER, t->error);
     curl_easy_setopt(e, CURLOPT_PRIVATE, t.get());
     curl_easy_setopt(e, CURLOPT_WRITEFUNCTION, &Downloader::onWrite);
