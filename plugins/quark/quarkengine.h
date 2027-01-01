@@ -31,6 +31,11 @@ public:
                                         const QVariantMap &args) override;
     void onEvent(const TaskEvent &event) override;
 
+    // The upstream the plugin declares (ARCHITECTURE §4.1): drive.quark.cn/1/clouddrive with the user's login.
+    static Upstream driveUpstream();
+    // Its health: one root listing with the current cookie. No cookie found = NeedsLogin without a request.
+    QFuture<UpstreamStatus> probeDrive();
+
 private:
     Ledger ledgerOf(const TaskSnapshot &task) const;
     void cleanup(Ledger ledger, std::function<void(TaskActionResult)> done);

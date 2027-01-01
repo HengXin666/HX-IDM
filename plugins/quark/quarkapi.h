@@ -59,6 +59,8 @@ public:
     void link(const QString &fid, Done<QString> done);
     // POST /file/delete in batches of 50
     void remove(const QStringList &fids, Done<bool> done);
+    // GET /file/sort, one item of the drive root: is the login good (health check of the upstream card)
+    void probe(Done<bool> done);
 
     void abortAll();
     const Credentials &credentials() const { return m_creds; }

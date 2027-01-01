@@ -77,6 +77,7 @@ private slots:
     void pluginLoads();
     void shareLinkAndClassify();
     void firefoxCookies();
+    void upstreamProbe();
 
 private:
     TaskId add(const QString &url, int httpRetries = 5)
@@ -327,6 +328,30 @@ void TstQuark::pluginLoads()
     QCOMPARE(e->id(), QStringLiteral("plugin.quark"));
     spec.source = "https://pan.quark.cn/list";
     QVERIFY(!reg.engineFor(spec));
+    const auto ups = host.upstreams();
+    const auto up = std::find_if(ups.begin(), ups.end(), [](const auto &u) { return u.pluginId == "hx.quark"; });
+    QVERIFY(up != ups.end());
+    QCOMPARE(up->upstream.id, QStringLiteral("drive"));
+    QCOMPARE(up->upstream.url.host(), QStringLiteral("drive.quark.cn"));
+    QCOMPARE(up->upstream.kind, UpstreamKind::NeedsLogin);
+    QCOMPARE(host.upstreamPluginFor(QUrl(withCode("https://pan.quark.cn/s/abc123", "x1"))), QStringLiteral("hx.quark"));
+}
+
+void TstQuark::upstreamProbe()
+{
+    UpstreamStatus s = await(m_engine->probeDrive());
+    QCOMPARE(s.health, UpstreamHealth::Ok);
+    configure([](QJsonObject &o) { o["cookie"] = "kps=expired"; });
+    s = await(m_engine->probeDrive());
+    QCOMPARE(s.health, UpstreamHealth::NeedsLogin);
+    QVERIFY(!s.error.isEmpty());
+    // No cookie anywhere: needs login without asking the server (this base would answer Down).
+    configure([](QJsonObject &o) { o["cookie"] = ""; o["apiBase"] = "http://127.0.0.1:9"; });
+    s = await(m_engine->probeDrive());
+    QCOMPARE(s.health, UpstreamHealth::NeedsLogin);
+    configure([](QJsonObject &o) { o["apiBase"] = "http://127.0.0.1:9"; });
+    s = await(m_engine->probeDrive());
+    QCOMPARE(s.health, UpstreamHealth::Down);
 }
 
 void TstQuark::shareLinkAndClassify()

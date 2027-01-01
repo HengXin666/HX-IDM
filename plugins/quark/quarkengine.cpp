@@ -205,4 +205,42 @@ QFuture<TaskActionResult> QuarkEngine::runAction(const TaskSnapshot &task, const
     return ready(TaskActionResult{false, QStringLiteral("未知操作 %1").arg(actionId), false});
 }
 
+Upstream QuarkEngine::driveUpstream()
+{
+    Upstream u;
+    u.id = QStringLiteral("drive");
+    u.name = QStringLiteral("夸克网盘官方 API");
+    u.url = QUrl(QStringLiteral("https://drive.quark.cn/1/clouddrive"));
+    u.kind = UpstreamKind::NeedsLogin;
+    u.note = QStringLiteral("转存和取直链都用 Firefox (或 config.env / 手动) 里的夸克登录");
+    return u;
+}
+
+QFuture<UpstreamStatus> QuarkEngine::probeDrive()
+{
+    const Credentials creds = loadCredentials(m_settings);
+    if (!creds.valid()) {
+        UpstreamStatus s;
+        s.health = UpstreamHealth::NeedsLogin;
+        s.error = QStringLiteral("没找到夸克登录 cookie");
+        return QtFuture::makeReadyValueFuture(s);
+    }
+    auto promise = std::make_shared<QPromise<UpstreamStatus>>();
+    promise->start();
+    auto *api = new Api(m_settings.apiBase, creds, this);
+    api->probe([promise, api](Result<bool> r) {
+        UpstreamStatus s;
+        switch (r.error.kind) {
+        case ErrorKind::None: s.health = UpstreamHealth::Ok; break;
+        case ErrorKind::Login: s.health = UpstreamHealth::NeedsLogin; break;
+        default: s.health = UpstreamHealth::Down; break;
+        }
+        s.error = r.error.message;
+        promise->addResult(s);
+        promise->finish();
+        api->deleteLater();
+    });
+    return promise->future();
+}
+
 } // namespace hxidm::quark

@@ -124,7 +124,8 @@ function* resolve(url, headers) {
 设了 `okPattern` 却没匹配 → 不可用, 其余 2xx/3xx → 可用. 需要更复杂的判断 (比如用 `hx.cookies` 读到的 cookie)
 就在 main.js 导出 `probe(upstreamId)`, 返回 `"ok" | "down" | "needs-login" | "rate-limited" | "unknown"` 或
 `{health, error}`; 导出了 `probe` 就不再用声明式 `probe`. 没有 cookie 时直接返回 needs-login, 不要发请求.
-C++ 插件实现 `Plugin::upstreams()` / `probeUpstream()`.
+C++ 插件实现 `Plugin::upstreams()` / `probeUpstream()`; 例: `quark/` 声明 `drive` (drive.quark.cn/1/clouddrive,
+needs-login), 用读到的登录 cookie 列一次网盘根目录判断 可用 / 需登录 / 不可用, 没 cookie 时直接 需登录 不发请求.
 
 ### hx API
 

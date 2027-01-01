@@ -11,3 +11,10 @@ void QuarkPlugin::configure(const QJsonObject &settings)
 {
     m_engine.setSettings(hxidm::quark::Settings::fromJson(settings));
 }
+
+std::optional<QFuture<hxidm::UpstreamStatus>> QuarkPlugin::probeUpstream(const QString &upstreamId)
+{
+    if (upstreamId != hxidm::quark::QuarkEngine::driveUpstream().id)
+        return std::nullopt;
+    return m_engine.probeDrive();
+}

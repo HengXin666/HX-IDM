@@ -14,6 +14,8 @@ public:
     void configure(const QJsonObject &settings) override;
     QList<hxidm::Engine *> engines() override { return {&m_engine}; }
     QList<hxidm::Hook *> hooks() override { return {&m_engine}; }
+    QList<hxidm::Upstream> upstreams() const override { return {hxidm::quark::QuarkEngine::driveUpstream()}; }
+    std::optional<QFuture<hxidm::UpstreamStatus>> probeUpstream(const QString &upstreamId) override;
 
 private:
     hxidm::quark::QuarkEngine m_engine;
