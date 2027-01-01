@@ -19,4 +19,10 @@ if(TARGET hxidm_http)
     target_link_libraries(tst_relink PRIVATE hxidm_core hxidm_http Qt6::Test Qt6::Network)
     add_test(NAME core.tst_relink COMMAND tst_relink)
     set_tests_properties(core.tst_relink PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+    # CPU per GiB of the core without UI at ~30 MiB/s over 48 connections (#26); RUN_SERIAL: a CPU figure
+    qt_add_executable(tst_cpu_budget tst_cpu_budget.cpp ../http/RangeServer.h ../http/RangeServer.cpp)
+    target_link_libraries(tst_cpu_budget PRIVATE hxidm_core hxidm_http Qt6::Test Qt6::Network)
+    add_test(NAME core.tst_cpu_budget COMMAND tst_cpu_budget)
+    set_tests_properties(core.tst_cpu_budget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()
