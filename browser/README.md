@@ -28,7 +28,10 @@ page (`background.scripts`), Chromium runs `background.js` as a service worker (
 3. Neither: the browser keeps the download.
 
 `packaging/install-appimage.sh` writes the launcher `~/.local/share/hx-idm/native-host` and the Firefox manifest
-`~/.mozilla/native-messaging-hosts/org.hx.idm.json` (`allowed_extensions: ["hx-idm@hengxin666"]`). Chromium manifests
+`~/.mozilla/native-messaging-hosts/org.hx.idm.json` (`allowed_extensions: ["hx-idm@hengxin666"]`); for a Firefox whose profile is in `~/.config/mozilla` (no `~/.mozilla`) it writes
+`~/.config/mozilla/native-messaging-hosts/org.hx.idm.json` instead, which Firefox reads from 164 on. Before 164 that
+Firefox finds the host only in `/usr/lib/mozilla/native-messaging-hosts`; the script prints the one `sudo install`
+that copies it there (creating `~/.mozilla` would move Firefox back to the legacy profile root). Chromium manifests
 are written when `HXIDM_CHROMIUM_EXTENSION_ID=<id>` is set, or with `native/install-host.sh <exe> <id>`.
 Options -> 测试连接 tells "running", "installed, not running" and "host not registered" apart.
 
