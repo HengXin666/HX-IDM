@@ -1,5 +1,7 @@
 // curlxx, the http engine's C++ layer over libcurl (#26): RAII handles, typed setters with errors as Result,
-// typed callbacks, the Multi completion range, pause/resume, and the share's TLS session cache.
+// typed callbacks, the Multi completion range, pause/resume, and the shared TLS session cache (the next job's
+// handshake resumes instead of starting over).
+#include "Curl.h"
 #include "RangeServer.h"
 #include "curlxx/curlxx.h"
 
@@ -287,6 +289,22 @@ private slots:
         QVERIFY2(c.ok && d.ok, qPrintable(c.error + d.error));
         QVERIFY(!c.reused);
         QVERIFY2(d.reused, "the second handle on the share did a full handshake");
+    }
+
+    // The engine's setup (probe and every segment) uses the process-wide share: a later job to the same host
+    // resumes TLS instead of a full handshake.
+    void engineHandlesShareTlsSessionsAcrossJobs()
+    {
+        TlsServer server;
+        if (server.port() == 0)
+            QSKIP("openssl s_server did not start");
+        http::JobOptions opts;
+        const QByteArray url = QByteArray::fromStdString(server.url());
+        const auto common = [&](cx::Easy &e) { http::applyCommon(e, url, opts, {}); };
+        const TlsFetch first = tlsFetch(server.url(), common);
+        const TlsFetch next = tlsFetch(server.url(), common);
+        QVERIFY2(first.ok && next.ok, qPrintable(first.error + next.error));
+        QVERIFY2(next.reused, "the next job's handshake did not resume");
     }
 };
 

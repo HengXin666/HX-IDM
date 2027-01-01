@@ -14,6 +14,15 @@ cx::Headers buildHeaders(const JobOptions &opts, const QList<QByteArray> &extra)
     return list;
 }
 
+const cx::Share *sharedCache()
+{
+    static const cx::Share *share = [] {
+        auto s = cx::Share::create({cx::ShareData::Dns, cx::ShareData::SslSession});
+        return s ? new cx::Share(std::move(*s)) : nullptr;
+    }();
+    return share;
+}
+
 void applyCommon(cx::Easy &easy, const QByteArray &url, const JobOptions &opts, cx::Headers headers)
 {
     using namespace std::chrono;
@@ -25,6 +34,8 @@ void applyCommon(cx::Easy &easy, const QByteArray &url, const JobOptions &opts, 
         .lowSpeed(1, seconds(opts.stallSeconds))   // was 60 s: a stalled CDN connection held the file's last bytes (#24)
         .tcpKeepAlive()
         .userAgent(opts.userAgent.toStdString());
+    if (const cx::Share *share = sharedCache())
+        easy.share(*share);
     if (!opts.proxy.isEmpty())
         easy.proxy(opts.proxy.toStdString());
     if (!opts.caFile.isEmpty())
