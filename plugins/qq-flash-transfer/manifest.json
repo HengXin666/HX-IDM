@@ -1,0 +1,15 @@
+{
+  "id": "hx.qq-flash-transfer",
+  "name": "QQ 闪传",
+  "version": "1.0.0",
+  "description": "QQ 闪传分享链接 (qfile.qq.com/q/...) -> 直链, 支持子文件夹, 无需登录",
+  "kind": ["resolver"],
+  "matches": ["^https?://qfile\\.qq\\.com/q/[A-Za-z0-9_-]+"],
+  "priority": 0,
+  "settings": {
+    "type": "object",
+    "properties": {
+      "apiBase": { "type": "string", "title": "API 地址", "default": "https://qfile.qq.com" }
+    }
+  }
+}

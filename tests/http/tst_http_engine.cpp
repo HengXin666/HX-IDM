@@ -1,0 +1,257 @@
+// The http engine against a real local HTTP server: segmentation, resume, rescue, fallback, ETag, bandwidth.
+#include "RangeServer.h"
+#include "http.h"
+
+#include <hxidm/services.h>
+
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QRandomGenerator>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <mutex>
+
+using namespace hxidm;
+
+namespace {
+
+QByteArray randomBytes(qint64 n, quint32 seed)
+{
+    QByteArray b(n, Qt::Uninitialized);
+    QRandomGenerator gen(seed);
+    gen.fillRange(reinterpret_cast<quint32 *>(b.data()), n / 4);
+    return b;
+}
+
+QByteArray sha256(const QByteArray &b) { return QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex(); }
+
+QByteArray readFile(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// Token bucket standing in for core's Bandwidth (owned by W3): limit bytes/s, burst of a quarter second.
+class TestBucket final : public Bandwidth {
+public:
+    explicit TestBucket(qint64 rate) : rate_(rate) { last_.start(); }
+    void setGlobalLimit(qint64 down, qint64) override { rate_ = down; }
+    void setTaskLimit(TaskId, qint64) override {}
+    qint64 acquire(TaskId, qint64 want) override
+    {
+        std::lock_guard lock(m_);
+        refill();
+        const qint64 grant = std::min<qint64>(want, qint64(tokens_));
+        tokens_ -= double(grant);
+        return grant;
+    }
+    std::chrono::milliseconds retryAfter(TaskId) const override { return std::chrono::milliseconds(20); }
+    std::pair<qint64, qint64> globalLimit() const override { return {rate_, 0}; }
+    qint64 taskLimit(TaskId) const override { return 0; }
+
+private:
+    void refill()
+    {
+        tokens_ = std::min(double(rate_) / 4, tokens_ + double(last_.restart()) * double(rate_) / 1000.0);
+    }
+    std::mutex m_;
+    qint64 rate_;
+    double tokens_ = 0;
+    QElapsedTimer last_;
+};
+
+struct Run {
+    std::unique_ptr<Job> job;
+    QList<TaskState> states;
+    std::optional<TaskError> error;
+    bool done = false;
+};
+
+std::unique_ptr<Run> launch(const TaskSpec &spec, QByteArray resume = {}, Bandwidth *bw = nullptr)
+{
+    static auto engine = http::makeEngine();
+    auto run = std::make_unique<Run>();
+    run->job = engine->createJob(JobContext{TaskId{1}, spec, std::move(resume), bw, {}});
+    Run *r = run.get();
+    QObject::connect(r->job.get(), &Job::stateChanged, [r](TaskState s) { r->states << s; });
+    QObject::connect(r->job.get(), &Job::failed, [r](TaskError e) { r->error = e; });
+    QObject::connect(r->job.get(), &Job::finished, [r] { r->done = true; });
+    r->job->start();
+    return run;
+}
+
+bool waitEnd(Run &r, int ms = 20000)
+{
+    return QTest::qWaitFor([&] { return r.done || r.error.has_value(); }, ms) && r.done;
+}
+
+} // namespace
+
+class TstHttpEngine : public QObject {
+    Q_OBJECT
+private slots:
+    void engineIdentity()
+    {
+        auto e = http::makeEngine();
+        QCOMPARE(e->id(), QStringLiteral("http"));
+        QVERIFY(e->schemes().contains(QStringLiteral("ftp")));
+        QVERIFY(e->score(TaskSpec{.source = QStringLiteral("https://a/b")}) > 0);
+        QCOMPARE(e->score(TaskSpec{.source = QStringLiteral("magnet:?xt=1")}), 0);
+    }
+
+    void segmentedDownloadIsByteExact()
+    {
+        RangeServer server(randomBytes(8 * 1024 * 1024, 1));
+        server.contentDisposition = R"(attachment; filename="x.bin"; filename*=UTF-8''%E6%96%87%E4%BB%B6.bin)";
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}, {QStringLiteral("sha256"), sha256(server.body)}};
+        auto run = launch(spec);
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("文件.bin")))), sha256(server.body));
+        QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("文件.bin.hxidm"))));
+        QVERIFY(run->states.contains(TaskState::Verifying));
+        int ranged = 0;
+        for (const auto &r : server.requests)
+            ranged += r.begin > 0;
+        QVERIFY2(ranged >= 3, "expected parallel range requests");
+        const TaskProgress p = run->job->progress();
+        QCOMPARE(p.done, server.body.size());
+        QCOMPARE(p.map.cells, 100);
+        QCOMPARE(quint8(p.map.levels[99]), quint8(255));
+    }
+
+    void checksumMismatchFails()
+    {
+        RangeServer server(randomBytes(64 * 1024, 2));
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("md5"), QStringLiteral("00000000000000000000000000000000")}};
+        auto run = launch(spec);
+        QVERIFY(!waitEnd(*run));
+        QVERIFY(run->error);
+        QCOMPARE(run->error->kind, TaskError::Kind::Checksum);
+    }
+
+    void http404IsFatal()
+    {
+        RangeServer server(randomBytes(1024, 3));
+        server.failStatus = 404;
+        QTemporaryDir dir;
+        auto run = launch(TaskSpec{.source = server.url(), .saveDir = dir.path()});
+        QVERIFY(!waitEnd(*run));
+        QVERIFY(run->error);
+        QCOMPARE(run->error->kind, TaskError::Kind::Http);
+        QVERIFY(!run->error->retryable);
+    }
+
+    void pauseAndResumeInNewJob()
+    {
+        RangeServer server(randomBytes(4 * 1024 * 1024, 4));
+        server.rateFor = [](qint64) { return 300 * 1024; };
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}};
+        auto first = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return first->job->progress().done > 1024 * 1024; }, 15000));
+        first->job->pause();
+        QTRY_VERIFY(first->states.contains(TaskState::Paused));
+        const QByteArray state = first->job->saveState();
+        const qint64 savedDone = first->job->progress().done;
+        first.reset();
+
+        server.rateFor = {};
+        const qint64 sentBefore = server.bodyBytesSent();
+        auto second = launch(spec, state);
+        QVERIFY2(waitEnd(*second), second->error ? qPrintable(second->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        const qint64 resent = server.bodyBytesSent() - sentBefore;
+        QVERIFY2(resent <= server.body.size() - savedDone + 1, qPrintable(QString::number(resent)));
+    }
+
+    void slowSegmentIsRescued()
+    {
+        RangeServer server(randomBytes(4 * 1024 * 1024, 5));
+        server.rateFor = [](qint64 begin) { return begin == 0 ? 16 * 1024 : 2 * 1024 * 1024; };
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}};
+        QElapsedTimer clock;
+        clock.start();
+        auto run = launch(spec);
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QVERIFY2(clock.elapsed() < 15000, qPrintable(QString::number(clock.elapsed())));   // unrescued: ~64 s
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        qint64 slowServed = 0;
+        for (const auto &r : server.requests)
+            slowServed += r.begin == 0 ? r.sent : 0;
+        QVERIFY2(slowServed < 512 * 1024, qPrintable(QString::number(slowServed)));   // its 1 MiB range was taken over
+    }
+
+    void serverWithoutRangesUsesOneStream()
+    {
+        RangeServer server(randomBytes(2 * 1024 * 1024 + 3, 6));
+        server.ranges = false;
+        QTemporaryDir dir;
+        auto run = launch(TaskSpec{.source = server.url(), .saveDir = dir.path()});
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        QCOMPARE(run->job->progress().segments.size(), 1);
+        QCOMPARE(server.requests.size(), 2);   // probe + one stream
+    }
+
+    void etagChangeRestarts()
+    {
+        RangeServer server(randomBytes(2 * 1024 * 1024, 7));
+        server.rateFor = [](qint64) { return 256 * 1024; };
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        auto first = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return first->job->progress().done > 256 * 1024; }, 15000));
+        first->job->pause();
+        const QByteArray state = first->job->saveState();
+        first.reset();
+
+        server.body = randomBytes(server.body.size(), 8);   // same size, new bytes
+        server.etag = "\"v2\"";
+        server.rateFor = {};
+        auto second = launch(spec, state);
+        QVERIFY2(waitEnd(*second), second->error ? qPrintable(second->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+    }
+
+    void bandwidthLimitIsRespected()
+    {
+        RangeServer server(randomBytes(1536 * 1024, 9));
+        QTemporaryDir dir;
+        TestBucket bucket(512 * 1024);
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        QElapsedTimer clock;
+        clock.start();
+        auto run = launch(spec, {}, &bucket);
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        const qint64 ms = clock.elapsed();
+        QVERIFY2(ms > 2300 && ms < 8000, qPrintable(QString::number(ms)));   // ideal 3 s
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+    }
+
+    void mirrorsShareTheWorkAndBadMirrorIsDropped()
+    {
+        const QByteArray body = randomBytes(4 * 1024 * 1024, 10);
+        RangeServer primary(body), mirror(body), wrong(randomBytes(1024, 11));
+        QTemporaryDir dir;
+        TaskSpec spec{.source = primary.url(), .saveDir = dir.path()};
+        spec.mirrors = {mirror.url(), wrong.url()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}};
+        auto run = launch(spec);
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(body));
+        QVERIFY(mirror.bodyBytesSent() > 1024 * 1024);
+        QCOMPARE(wrong.requests.size(), 1);   // probe only
+    }
+};
+
+QTEST_GUILESS_MAIN(TstHttpEngine)
+#include "tst_http_engine.moc"

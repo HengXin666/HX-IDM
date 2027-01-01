@@ -1,0 +1,17 @@
+{
+  "id": "hx.netdisk-template",
+  "name": "网盘解析模板",
+  "version": "0.1.0",
+  "description": "网盘分享链接 -> 直链 的解析器骨架. 复制本目录, 改 id / matches / API 即可接入具体网盘",
+  "kind": ["resolver"],
+  "matches": ["^https?://pan\\.example\\.com/s/[A-Za-z0-9_-]+"],
+  "priority": 0,
+  "settings": {
+    "type": "object",
+    "properties": {
+      "cookie": { "type": "string", "title": "登录 Cookie", "secret": true, "default": "" },
+      "apiBase": { "type": "string", "title": "API 地址", "default": "https://pan.example.com" },
+      "sharePassword": { "type": "string", "title": "默认提取码", "default": "" }
+    }
+  }
+}

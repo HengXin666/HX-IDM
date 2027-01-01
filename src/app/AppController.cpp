@@ -1,0 +1,411 @@
+#include "AppController.h"
+
+#include "TaskFormat.h"
+
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QTextStream>
+#include <algorithm>
+
+namespace hxidm::app {
+
+namespace {
+TaskId idOf(const QVariant &v) { return TaskId{v.toULongLong()}; }
+
+bool movesData(TaskState s)
+{
+    return s == TaskState::Resolving || s == TaskState::Downloading || s == TaskState::Verifying
+        || s == TaskState::Seeding;
+}
+
+bool looksLikeLink(const QString &text)
+{
+    static const QRegularExpression re(QStringLiteral(R"(^\s*(https?|ftp|magnet|ed2k|thunder)\:\S+)"),
+                                       QRegularExpression::CaseInsensitiveOption);
+    return re.match(text).hasMatch();
+}
+
+struct BatchLine { QString source; QString outName; };
+
+QList<BatchLine> parseBatch(const QString &batch)
+{
+    QList<BatchLine> out;
+    for (QString line : batch.split(QLatin1Char('\n'))) {
+        line = line.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        BatchLine b;
+        const qsizetype outAt = line.indexOf(QLatin1String(" out="));
+        b.source = outAt > 0 ? line.left(outAt).trimmed() : line;
+        b.outName = outAt > 0 ? line.mid(outAt + 5).trimmed() : QString();
+        out.append(b);
+    }
+    return out;
+}
+} // namespace
+
+AppController::AppController(TaskManager *tasks, AppSettings *settings, bool demo, QObject *parent)
+    : QObject(parent), tm_(tasks), settings_(settings), demo_(demo), model_(tasks), plugins_(settings)
+{
+    filter_.setSourceModel(&model_);
+    filter_.setGroupBySeries(settings_->value(QStringLiteral("ui/groupBySeries")).toBool());
+    connect(tm_, &TaskManager::event, this, &AppController::onEvent);
+    connect(tm_, &TaskManager::taskChanged, this, [this](TaskId id) {
+        const auto snap = tm_->task(id);
+        if (!snap)
+            return;
+        const auto prev = lastState_.value(id.value, snap->state);
+        if (prev != snap->state)
+            log(id, tr("状态: %1 → %2").arg(stateKey(prev), stateKey(snap->state)));
+        lastState_.insert(id.value, snap->state);
+        if (movesData(prev) != movesData(snap->state))
+            updateSampler();
+        if (snap->state == TaskState::Selecting && pendingSelection_.contains(id.value))
+            QMetaObject::invokeMethod(this, [this, id, wanted = pendingSelection_.take(id.value)] {
+                tm_->resolveSelection(id, wanted);
+            }, Qt::QueuedConnection);
+    });
+    for (const auto &t : tm_->tasks()) {
+        lastState_.insert(t.id.value, t.state);
+        log(t.id, tr("已载入 · %1 · %2").arg(t.engine, stateKey(t.state)));
+        if (!t.error.message.isEmpty())
+            log(t.id, tr("错误: %1").arg(t.error.message));
+    }
+    connect(settings_, &AppSettings::changed, this, &AppController::applySetting);
+    for (const char *k : {"download/limitDown", "download/limitUp", "general/clipboardWatch"})
+        applySetting(QString::fromLatin1(k), settings_->value(QString::fromLatin1(k)));
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &AppController::onClipboard);
+    connect(tm_, &TaskManager::taskRemoved, this, [this](TaskId id) {
+        lastState_.remove(id.value);
+        updateSampler();
+    });
+    sampler_.setInterval(1000);
+    connect(&sampler_, &QTimer::timeout, this, &AppController::sampleSpeed);
+    sampleSpeed();
+    updateSampler();
+}
+
+void AppController::updateSampler()
+{
+    const bool moving = std::any_of(lastState_.cbegin(), lastState_.cend(), movesData);
+    const bool on = samplingAllowed_ && speedShown_ && moving;
+    if (on == sampler_.isActive())
+        return;
+    if (on) {
+        sampler_.start();
+    } else {
+        sampler_.stop();
+        if (samplingAllowed_)
+            sampleSpeed();   // the graph and the tray settle on what is moving now (usually nothing)
+    }
+}
+
+void AppController::setSpeedShown(bool shown)
+{
+    speedShown_ = shown;
+    updateSampler();
+}
+
+QVariantList AppController::queues() const
+{
+    QVariantList out;
+    for (const auto &q : tm_->queues())
+        out.append(QVariantMap{{QStringLiteral("name"), q.name}, {QStringLiteral("maxActive"), q.maxActive},
+                               {QStringLiteral("speedLimit"), double(q.speedLimit)},
+                               {QStringLiteral("startCron"), q.scheduleCron}, {QStringLiteral("stopCron"), q.stopCron}});
+    return out;
+}
+
+void AppController::setClipboardWatch(bool on)
+{
+    settings_->setValue(QStringLiteral("general/clipboardWatch"), on);
+}
+
+void AppController::applySetting(const QString &key, const QVariant &value)
+{
+    if (key == QLatin1String("download/limitDown") || key == QLatin1String("download/limitUp")) {
+        tm_->bandwidth().setGlobalLimit(settings_->value(QStringLiteral("download/limitDown")).toLongLong() * 1024,
+                                        settings_->value(QStringLiteral("download/limitUp")).toLongLong() * 1024);
+    } else if (key == QLatin1String("general/clipboardWatch")) {
+        if (clipboardWatch_ != value.toBool()) {
+            clipboardWatch_ = value.toBool();
+            lastClip_ = QGuiApplication::clipboard()->text();
+            emit clipboardWatchChanged();
+        }
+    } else if (key == QLatin1String("ui/groupBySeries")) {
+        filter_.setGroupBySeries(value.toBool());
+    }
+    emit settingChanged(key, value);
+}
+
+void AppController::onClipboard()
+{
+    if (!clipboardWatch_)
+        return;
+    const QString text = QGuiApplication::clipboard()->text().trimmed();
+    if (text == lastClip_)
+        return;
+    lastClip_ = text;
+    if (looksLikeLink(text))
+        emit clipboardLink(text);
+}
+
+QVariantList AppController::add(const QString &batch, const QString &dir, const QString &queue,
+                                const QVariantMap &options)
+{
+    QVariantList ids;
+    for (const auto &line : parseBatch(batch)) {
+        TaskSpec spec;
+        spec.source = line.source;
+        spec.fileName = line.outName;
+        spec.saveDir = dir.isEmpty() ? settings_->value(QStringLiteral("download/dir")).toString() : dir;
+        if (!queue.isEmpty())
+            spec.queue = queue;
+        spec.options = options;
+        if (!spec.options.contains(QStringLiteral("maxConnections")))
+            spec.options.insert(QStringLiteral("maxConnections"), settings_->value(QStringLiteral("download/connections")));
+        const QVariantList wanted = options.value(QStringLiteral("wantedIndices")).toList();
+        const TaskId id = tm_->add(spec);
+        if (!id.valid())
+            continue;
+        ids.append(qulonglong(id.value));
+        if (!wanted.isEmpty()) {
+            QList<qint32> indices;
+            for (const auto &w : wanted)
+                indices.append(w.toInt());
+            pendingSelection_.insert(id.value, indices);
+        }
+    }
+    return ids;
+}
+
+void AppController::preview(const QString &batch)
+{
+    const int gen = ++previewGen_;
+    const auto lines = parseBatch(batch);
+    auto results = std::make_shared<QVariantList>();
+    results->resize(lines.size());
+    auto pending = std::make_shared<int>(int(lines.size()));
+    auto finishOne = [this, gen, results, pending] {
+        if (--*pending == 0 && gen == previewGen_)
+            emit previewReady(*results);
+    };
+    if (lines.isEmpty()) {
+        emit previewReady({});
+        return;
+    }
+    for (int i = 0; i < lines.size(); ++i) {
+        const auto &line = lines.at(i);
+        QVariantMap item{{QStringLiteral("source"), line.source},
+                         {QStringLiteral("name"), line.outName.isEmpty() ? nameFromSource(line.source) : line.outName},
+                         {QStringLiteral("size"), -1.0}, {QStringLiteral("files"), QVariantList{}},
+                         {QStringLiteral("error"), QString()}};
+        (*results)[i] = item;
+        const auto resolvers = tm_->registry().resolversFor(QUrl(line.source));
+        if (resolvers.isEmpty()) {
+            finishOne();
+            continue;
+        }
+        const bool hasOutName = !line.outName.isEmpty();
+        resolvers.first()->resolve(QUrl(line.source), {}).then(this, [results, i, item, hasOutName, finishOne](ResolveResult r) mutable {
+            if (!r.error.isEmpty()) {
+                item.insert(QStringLiteral("error"), r.error);
+            } else if (r.items.size() == 1) {
+                if (!hasOutName && !r.items.first().title.isEmpty())
+                    item.insert(QStringLiteral("name"), r.items.first().title);
+                item.insert(QStringLiteral("size"), double(r.items.first().size));
+            } else {
+                QVariantList files;
+                double total = 0;
+                for (int k = 0; k < r.items.size(); ++k) {
+                    files.append(QVariantMap{{QStringLiteral("index"), k}, {QStringLiteral("path"), r.items[k].title},
+                                             {QStringLiteral("size"), double(r.items[k].size)},
+                                             {QStringLiteral("wanted"), true}});
+                    total += qMax<qint64>(0, r.items[k].size);
+                }
+                item.insert(QStringLiteral("files"), files);
+                item.insert(QStringLiteral("size"), total);
+            }
+            (*results)[i] = item;
+            finishOne();
+        });
+    }
+}
+
+void AppController::pause(const QVariantList &ids)
+{
+    for (const auto &v : ids)
+        tm_->pause(idOf(v));
+}
+
+void AppController::resume(const QVariantList &ids)
+{
+    for (const auto &v : ids)
+        tm_->start(idOf(v));
+}
+
+void AppController::remove(const QVariantList &ids, bool deleteFiles)
+{
+    for (const auto &v : ids)
+        tm_->remove(idOf(v), deleteFiles);
+}
+
+void AppController::pauseAll() { tm_->pauseAll(); }
+void AppController::startAll() { tm_->startAll(); }
+
+void AppController::resolveSelection(qulonglong id, const QVariantList &wantedIndices)
+{
+    QList<qint32> wanted;
+    for (const auto &v : wantedIndices)
+        wanted.append(v.toInt());
+    tm_->resolveSelection(TaskId{id}, wanted);
+}
+
+void AppController::setFileWanted(qulonglong id, int index, bool wanted)
+{
+    tm_->setFileWanted(TaskId{id}, index, wanted);
+}
+
+void AppController::moveToQueue(const QVariantList &ids, const QString &queue)
+{
+    for (const auto &v : ids)
+        tm_->moveToQueue(idOf(v), queue);
+}
+
+void AppController::addMirror(const QVariantList &ids, const QString &url)
+{
+    for (const auto &v : ids) {
+        tm_->addMirror(idOf(v), url.trimmed());
+        log(idOf(v), tr("添加镜像: %1").arg(url.trimmed()));
+    }
+}
+
+void AppController::openFolder(qulonglong id)
+{
+    if (const auto t = tm_->task(TaskId{id}))
+        QDesktopServices::openUrl(QUrl::fromLocalFile(t->spec.saveDir));
+}
+
+void AppController::copyLinks(const QVariantList &ids)
+{
+    QStringList links;
+    for (const auto &v : ids)
+        if (const auto t = tm_->task(idOf(v)))
+            links.append(t->spec.source);
+    lastClip_ = links.join(QLatin1Char('\n'));
+    QGuiApplication::clipboard()->setText(lastClip_);
+}
+
+int AppController::exportTxt(const QVariantList &ids, const QString &path)
+{
+    const QString file = path.startsWith(QLatin1String("file:")) ? QUrl(path).toLocalFile() : path;
+    QSaveFile out(file);
+    out.setDirectWriteFallback(true);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text))
+        return -1;
+    QTextStream ts(&out);
+    int n = 0;
+    for (const auto &v : ids)
+        if (const auto t = tm_->task(idOf(v))) {
+            ts << exportLine(*t) << '\n';
+            ++n;
+        }
+    ts.flush();
+    return out.commit() ? n : -1;
+}
+
+QString AppController::defaultExportPath() const
+{
+    return settings_->value(QStringLiteral("download/dir")).toString() + QStringLiteral("/hxidm-tasks.txt");
+}
+
+void AppController::setQueue(const QString &name, int maxActive, const QString &startCron, const QString &stopCron)
+{
+    QueueConfig q;
+    for (const auto &existing : tm_->queues())
+        if (existing.name == name)
+            q = existing;
+    q.name = name;
+    q.maxActive = qMax(1, maxActive);
+    q.scheduleCron = startCron;
+    q.stopCron = stopCron;
+    tm_->setQueue(q);
+    emit queuesChanged();
+}
+
+QStringList AppController::taskLog(qulonglong id) const
+{
+    return logs_.value(id);
+}
+
+QVariant AppController::setting(const QString &key, const QVariant &fallback) const
+{
+    return settings_->value(key, fallback);
+}
+
+void AppController::setSetting(const QString &key, const QVariant &value)
+{
+    settings_->setValue(key, value);
+}
+
+void AppController::sampleSpeed()
+{
+    qint64 down = 0, up = 0;
+    int active = 0;
+    for (const auto &t : tm_->tasks()) {
+        down += t.progress.downSpeed;
+        up += t.progress.upSpeed;
+        active += t.state == TaskState::Downloading || t.state == TaskState::Seeding;
+    }
+    down_ = double(down);
+    up_ = double(up);
+    active_ = active;
+    downHistory_.append(down_);
+    upHistory_.append(up_);
+    while (downHistory_.size() > kHistory) {
+        downHistory_.removeFirst();
+        upHistory_.removeFirst();
+    }
+    emit speedSampled();
+}
+
+void AppController::setSampling(bool on)
+{
+    samplingAllowed_ = on;
+    updateSampler();
+}
+
+void AppController::log(TaskId id, const QString &line)
+{
+    auto &l = logs_[id.value];
+    l.append(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")) + QStringLiteral("  ") + line);
+    if (l.size() > 200)
+        l.removeFirst();
+    emit logChanged(id.value);
+}
+
+void AppController::onEvent(const TaskEvent &e)
+{
+    const QString name = e.task.displayName.isEmpty() ? nameFromSource(e.task.spec.source) : e.task.displayName;
+    switch (e.kind) {
+    case TaskEvent::Kind::Added: log(e.task.id, tr("已添加 · %1").arg(e.task.spec.source)); break;
+    case TaskEvent::Kind::Started: log(e.task.id, tr("开始下载")); break;
+    case TaskEvent::Kind::Paused: log(e.task.id, tr("已暂停")); break;
+    case TaskEvent::Kind::Completed:
+        log(e.task.id, tr("下载完成"));
+        emit taskFinished(name, true, {});
+        break;
+    case TaskEvent::Kind::Failed:
+        log(e.task.id, tr("失败: %1").arg(e.task.error.message));
+        emit taskFinished(name, false, e.task.error.message);
+        break;
+    case TaskEvent::Kind::Removed: logs_.remove(e.task.id.value); break;
+    }
+}
+
+} // namespace hxidm::app

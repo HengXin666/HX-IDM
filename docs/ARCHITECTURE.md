@@ -1,0 +1,123 @@
+# HX-IDM architecture
+
+Goal: a Qt 6 / QML, C++20 download manager at feature parity with FluxDown (https://github.com/zerx-lab/FluxDown),
+built on HX-UI-Qt, where every protocol, site parser and accelerator is a plugin of one contract.
+
+## 1. Layers
+
+```
+ QML UI (qml/, HxUi components)      CLI (cli/)     Browser ext (browser/)   AI agents
+        │ TaskListModel / AppController          │            │ native messaging   │
+        └──────────────┬──────────────────────────┴── REST /api/v1 · aria2 /jsonrpc · MCP /mcp (src/api)
+                       ▼
+            core::TaskManager  ── the only writer of task state; queues, scheduler, retries
+              │      │      │
+        Registry  Bandwidth  Store (SQLite WAL: tasks, segments/resume blobs, queues, settings, rss)
+              │
+  ┌───────────┼────────────┬───────────────┬────────────────┐
+ Engines    Resolvers   Accelerators     Hooks          (built-in or plugin, same interfaces)
+ http(s)/ftp  site sniff  netdisk/mirror   webhook, notify, post-process
+ bt/magnet    share links CDN choice
+ hls/dash
+```
+
+Headers in `include/hxidm/` are the contract. A module depends on headers, never on another module's `.cpp`.
+
+## 2. Data shapes (`include/hxidm/types.h`)
+
+- `TaskId` branded integer. `TaskSnapshot` is the read model; only `TaskManager` builds it.
+- `TaskState` is one state machine for every protocol:
+  `Queued → Resolving → (Selecting →) Downloading ⇄ Paused → Verifying → Completed | Seeding`, any → `Failed`,
+  `Failed → Queued` on retry. Transitions are a table in `src/core/TaskStateMachine.cpp`, not scattered ifs.
+- `Segment` is the HTTP unit of work; `ProgressMap` is the protocol-neutral cell bar the UI draws
+  (HTTP segments, BT pieces, HLS fragments all reduce to it).
+- `Job::saveState()` is an opaque resume blob; core persists it every 2 s while the job runs and on pause/exit.
+  Nothing ticks while idle: see `docs/perf-resident.md`.
+- Seeding order (bt): the job emits `finished()` when the wanted payload is done (core: → `Completed`, event
+  Completed), then `stateChanged(Seeding)` (`Completed → Seeding`, no second event), and `stateChanged(Completed)`
+  when the ratio / time limit is reached (`Seeding → Completed`, job dropped).
+- Selection: while `Selecting`, `TaskManager::resolveSelection` calls `Job::setFileWanted(i, false)` for unpicked
+  entries, `setFileWanted(i, true)` for picked ones in the user's order, then `start()`. bt reads it as file
+  priorities; HLS/DASH take the first wanted index as the variant and continue on their own.
+
+## 3. Engines (`include/hxidm/engine.h`)
+
+| id | dir | owner | notes |
+|---|---|---|---|
+| `http` | src/engines/http | W1 | libcurl multi on a worker thread. Dynamic segmentation: start with N ranges, split the largest remaining range when a worker frees up, steal from slow segments (speed < 30% of median for 5 s), mirrors as extra sources, resume via saved segments, If-Range/ETag check, sha256/md5 verify, sparse preallocated file. FTP via the same libcurl path (`ftp://`). |
+| `bt` | src/engines/bt | W2 | libtorrent-rasterbar 2.x. magnet + .torrent, DHT/PEX/LSD/UPnP/NAT-PMP, file selection (`selectionRequired`), seeding with ratio/time limits, BEP 19 web seeds via `mirrors`, piece map → `ProgressMap`, resume data → `saveState`. |
+| `hls` / `dash` | src/engines/media | W8 | m3u8 master/variant, AES-128 decrypt, fragment parallelism over the http engine's fetcher, variant selection, mux via ffmpeg if found (hook), DASH MPD basic. |
+
+`Registry::engineFor` picks `spec.engine` if set, else the highest `score()`. A plugin can outrank `http` for one site.
+
+`Job::addMirror(url)` adds a source to a live job (`TaskManager::addMirror` forwards it; the spec keeps it for later
+jobs): http probes it and uses it as another segment source, bt calls `add_url_seed`.
+`Bandwidth::globalLimit()` / `taskLimit(id)` read back the limits; bt sets libtorrent's session and handle limits
+from them exactly and still charges moved bytes to the buckets so http and bt share the global budget.
+
+## 4. Plugins (`include/hxidm/plugin.h`, src/plugin, owner W4)
+
+- C++: Qt plugin implementing `hxidm::Plugin` (`HxIdmPlugin_iid`), loaded by `PluginHost` from `<AppData>/plugins` and `<app>/plugins`.
+- Script: folder `manifest.json` + `main.js` (QJSEngine, sandboxed `fetch`, `cookies`, `log`, `settings`) exposing
+  `resolve(url, headers)` and/or `accelerate(spec)`. Wrapped as `Resolver` / `Accelerator`.
+- Pipeline on `TaskManager::add`: resolvers matching the url → (maybe a selection) → accelerators by priority → engine.
+- Per-plugin settings persisted in Store, rendered from `settingsSchema` on the settings page. Enable/disable at runtime.
+- Examples in `plugins/`: `example-resolver` (JS, generic page media sniffer), `example-accelerator` (JS, mirror list), `example-cpp` (C++ hook).
+
+## 5. Core (src/core, owner W3)
+
+TaskManager impl, TaskStateMachine, Store (QtSql SQLite WAL, schema migrations), named queues with `maxActive`,
+cron-like schedule start/stop, token-bucket `Bandwidth` (global + per task + per queue), retry with backoff,
+event bus → hooks, SourceParser (url / magnet / .torrent / ed2k / batch text with `out=`), series-title grouping
+(`Show.S01E100`, `剧名第05话`, ` - 05`), TXT export (name, URL, size; tab separated, escaped), settings.
+
+## 6. API surfaces (src/api + cli + browser, owner W7)
+
+REST `/api/v1/*` + `/api/v1/openapi.json`, aria2-compatible JSON-RPC `/jsonrpc` (HTTP + WebSocket), MCP `/mcp`
+(stateless streamable HTTP, the same 15 tool names as FluxDown), bearer token; default `127.0.0.1:17800`, off until enabled.
+`hxidm` CLI (ping/add/list/pause/resume/remove, `--json`, `--local`). Browser: MV3 extension + native messaging host
+(`hxidm --native-messaging`), download interception, media sniffing, Alt+Click bypass, context-menu send.
+
+## 7. UI (qml/, owner W5; new components in HX-UI-Qt, owner W6)
+
+Sidebar (All / Downloading / Completed / Queues / Categories / RSS / Plugins / Settings), task list with progress,
+speed, ETA, series grouping, multi-select + TXT export; new-download dialog (multi-line batch, resolver preview,
+file tree for torrents); details pane: segment/piece map, per-segment speed, peers, files, trackers, log;
+global speed graph; settings; tray; light/dark via HxUi Theme; floating drop target; notifications via HxUi notice.
+UI reads `TaskListModel` (QAbstractListModel over snapshots) and calls `AppController` (Q_INVOKABLE → TaskManager).
+
+New HX-UI-Qt components (PR to HX-UI-Qt, then pin the tag): `SegmentMap` (cell bar for segments/pieces),
+`SpeedGraph` (rolling up/down graph), `TransferRow` (task row: icon, name, progress, speed, ETA, actions),
+`FileTreeSelector` (checkable tree with sizes), `DropZone`. Each with gallery page + test, dark and light.
+
+## 8. Build
+
+CMake ≥ 3.24, Qt ≥ 6.8 (Core Quick Qml Network Sql Concurrent WebSockets HttpServer if found), libcurl, libtorrent-rasterbar,
+HX-UI-Qt via FetchContent pinned tag. Targets: one static lib per module (`hxidm_core`, `hxidm_http`, `hxidm_bt`, `hxidm_media`, `hxidm_plugin`, `hxidm_api`, `hxidm_rss`, `hxidm_hooks`), all linking `hxidm::contract`, `hxidm` (app),
+`hxidm-cli`, `tests/` (Qt Test, ctest). Each module adds its sources in its own `CMakeLists.txt`.
+
+## 9. Ownership (disjoint files; shared headers change only through the lead)
+
+| W | scope | files |
+|---|---|---|
+| W1 | HTTP/FTP segmented engine | src/engines/http, tests/http |
+| W2 | BitTorrent / magnet | src/engines/bt, tests/bt |
+| W3 | core: TaskManager, Store, queues, Bandwidth, parser, grouping, export | src/core, tests/core |
+| W4 | plugin host, JS runtime, example plugins | src/plugin, plugins/, tests/plugin |
+| W5 | QML app, models, controller, tray | src/app, qml/, assets |
+| W6 | HX-UI-Qt components + PR | HX-UI-Qt repo only |
+| W7 | REST, aria2 RPC, MCP, CLI, browser extension + native host | src/api, cli/, browser/, tests/api |
+| W8 | HLS/DASH engine, RSS, webhooks hook, post-processing hooks | src/engines/media, src/rss, src/hooks, tests/media |
+
+## 10. Deferred contract proposals
+
+Accepted and applied: `Job::addMirror` (W2 #3, W3 #2), `Bandwidth::globalLimit/taskLimit` (W2 #1, W7 #2),
+finished → Seeding order (W2 #2), selection via `setFileWanted` (W8 #1), `stateName` (W3 #1, W7 #4, W8 #2).
+Deferred, as written in `docs/proposals/`:
+- W3 #3: `Bandwidth::acquireUpload` on the interface (upload stays libtorrent-shaped).
+- W5 #1: peers / trackers / task log on `TaskSnapshot` (app builds a log from events).
+- W5 #2, W7 #1: a `PluginHost` interface in the contract (app wires `PluginHost` directly in `src/app/wiring.cpp`).
+- W5 #3: `TaskManager::preview(TaskSpec)`.
+- W5 #4: core honouring `options.wantedIndices` at add time (app answers `Selecting` itself).
+- W5 #5: an RSS interface in services.h (app talks to `hxidm::rss::RssService` directly).
+- W7 #3: `PendingSelection { requestId, kind, options }` on `TaskSnapshot`.

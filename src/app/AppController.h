@@ -1,0 +1,123 @@
+// AppController: everything QML asks of the app, as Q_INVOKABLEs over the TaskManager contract, plus the models
+// it reads (tasks, filtered, plugins), the global speed history for the graph, the clipboard watch and settings.
+//   AppController app(taskManager, settings);  engine.rootContext()->setContextProperty("app", &app);
+//   QML: app.add(text, dir, queue, { maxConnections: 8 }); app.pause(ids); app.exportTxt(ids, path)
+// Ids cross into QML as numbers (qulonglong); lists of ids as arrays.
+#pragma once
+
+#include "AppSettings.h"
+#include "PluginListModel.h"
+#include "RssBridge.h"
+#include "TaskFilterModel.h"
+#include "TaskListModel.h"
+
+#include <QTimer>
+
+namespace hxidm::app {
+
+class AppController : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QObject *tasks READ tasks CONSTANT)
+    Q_PROPERTY(QObject *filtered READ filtered CONSTANT)
+    Q_PROPERTY(QObject *plugins READ plugins CONSTANT)
+    Q_PROPERTY(QObject *rss READ rss CONSTANT)
+    Q_PROPERTY(QVariantList downHistory READ downHistory NOTIFY speedSampled)
+    Q_PROPERTY(QVariantList upHistory READ upHistory NOTIFY speedSampled)
+    Q_PROPERTY(double downSpeed READ downSpeed NOTIFY speedSampled)
+    Q_PROPERTY(double upSpeed READ upSpeed NOTIFY speedSampled)
+    Q_PROPERTY(int activeCount READ activeCount NOTIFY speedSampled)
+    Q_PROPERTY(QVariantList queues READ queues NOTIFY queuesChanged)
+    Q_PROPERTY(bool clipboardWatch READ clipboardWatch WRITE setClipboardWatch NOTIFY clipboardWatchChanged)
+    Q_PROPERTY(bool demo READ demo CONSTANT)
+public:
+    static constexpr int kHistory = 60;   // one sample a second
+
+    AppController(TaskManager *tasks, AppSettings *settings, bool demo, QObject *parent = nullptr);
+
+    QObject *tasks() { return &model_; }
+    QObject *filtered() { return &filter_; }
+    QObject *plugins() { return &plugins_; }
+    PluginListModel &pluginList() { return plugins_; }
+    QObject *rss() { return &rss_; }
+    void setRss(rss::RssService *service) { rss_.setService(service); }
+    QVariantList downHistory() const { return downHistory_; }
+    QVariantList upHistory() const { return upHistory_; }
+    double downSpeed() const { return down_; }
+    double upSpeed() const { return up_; }
+    int activeCount() const { return active_; }
+    QVariantList queues() const;
+    bool clipboardWatch() const { return clipboardWatch_; }
+    void setClipboardWatch(bool on);
+    bool demo() const { return demo_; }
+
+    // One task per non-empty line ("url" or "url out=name"); returns the new ids. options.wantedIndices (torrent
+    // file indices picked in the preview) answers the task's file selection as soon as it asks for one.
+    Q_INVOKABLE QVariantList add(const QString &batch, const QString &dir, const QString &queue,
+                                 const QVariantMap &options);
+    // Resolves names / sizes / torrent files of each line without adding anything; answers with previewReady.
+    Q_INVOKABLE void preview(const QString &batch);
+    Q_INVOKABLE void pause(const QVariantList &ids);
+    Q_INVOKABLE void resume(const QVariantList &ids);
+    Q_INVOKABLE void remove(const QVariantList &ids, bool deleteFiles);
+    Q_INVOKABLE void pauseAll();
+    Q_INVOKABLE void startAll();
+    Q_INVOKABLE void resolveSelection(qulonglong id, const QVariantList &wantedIndices);
+    Q_INVOKABLE void setFileWanted(qulonglong id, int index, bool wanted);
+    Q_INVOKABLE void moveToQueue(const QVariantList &ids, const QString &queue);
+    Q_INVOKABLE void addMirror(const QVariantList &ids, const QString &url);
+    Q_INVOKABLE void openFolder(qulonglong id);
+    Q_INVOKABLE void copyLinks(const QVariantList &ids);
+    Q_INVOKABLE int exportTxt(const QVariantList &ids, const QString &path);
+    Q_INVOKABLE QString defaultExportPath() const;
+    Q_INVOKABLE void setQueue(const QString &name, int maxActive, const QString &startCron, const QString &stopCron);
+    Q_INVOKABLE QStringList taskLog(qulonglong id) const;
+
+    Q_INVOKABLE QVariant setting(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
+
+    void sampleSpeed();
+    void setSampling(bool on);   // off for screenshot runs: the graph keeps the history it has
+    // Someone shows the speed (a visible window, the tray glyph). The 1 Hz sampler runs only while someone does
+    // and a task moves data; otherwise it is stopped and the last sample reads zero.
+    void setSpeedShown(bool shown);
+    bool isSampling() const { return sampler_.isActive(); }
+
+signals:
+    void speedSampled();
+    void queuesChanged();
+    void clipboardWatchChanged();
+    void clipboardLink(const QString &text);
+    void previewReady(const QVariantList &items);
+    void taskFinished(const QString &name, bool ok, const QString &message);
+    void logChanged(qulonglong id);
+    void settingChanged(const QString &key, const QVariant &value);
+
+private:
+    void applySetting(const QString &key, const QVariant &value);
+    void onEvent(const TaskEvent &e);
+    void log(TaskId id, const QString &line);
+    void onClipboard();
+    void updateSampler();
+
+    TaskManager *tm_;
+    AppSettings *settings_;
+    bool demo_;
+    TaskListModel model_;
+    TaskFilterModel filter_;
+    PluginListModel plugins_;
+    RssBridge rss_;
+    QTimer sampler_;
+    bool samplingAllowed_ = true;
+    bool speedShown_ = true;
+    QVariantList downHistory_, upHistory_;
+    double down_ = 0, up_ = 0;
+    int active_ = 0;
+    bool clipboardWatch_ = false;
+    QString lastClip_;
+    int previewGen_ = 0;
+    QHash<quint64, QStringList> logs_;
+    QHash<quint64, TaskState> lastState_;
+    QHash<quint64, QList<qint32>> pendingSelection_;
+};
+
+} // namespace hxidm::app

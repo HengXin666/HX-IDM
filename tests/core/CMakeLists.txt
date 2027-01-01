@@ -1,0 +1,10 @@
+function(hxidm_core_test name)
+    qt_add_executable(${name} ${name}.cpp)
+    target_link_libraries(${name} PRIVATE hxidm_core Qt6::Test)
+    add_test(NAME core.${name} COMMAND ${name})
+    set_tests_properties(core.${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+endfunction()
+
+foreach(t tst_statemachine tst_store tst_schedule tst_bandwidth tst_parser tst_grouping tst_export tst_taskmanager)
+    hxidm_core_test(${t})
+endforeach()

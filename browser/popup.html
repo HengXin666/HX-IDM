@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="ui.css" />
+</head>
+<body class="popup">
+  <header>
+    <strong>HX-IDM</strong>
+    <label><input type="checkbox" id="enabled" /> 接管下载</label>
+  </header>
+  <section>
+    <h2>本页媒体</h2>
+    <ul id="media"></ul>
+    <p id="empty" class="muted">还没有发现 m3u8 / mpd / mp4。</p>
+  </section>
+  <footer><span class="muted">Alt+单击链接可绕过接管</span> <a href="#" id="options">设置</a></footer>
+  <script src="popup.js"></script>
+</body>
+</html>
