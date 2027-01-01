@@ -1,6 +1,8 @@
 #include "mcpserver.h"
 #include "taskjson.h"
 
+#include <hxidm/version.h>
+
 #include <QJsonDocument>
 
 namespace hxidm::api {
@@ -71,7 +73,7 @@ std::optional<QJsonObject> McpServer::call(const QJsonObject &request)
         const auto asked = params.value("protocolVersion").toString();
         return ok({{"protocolVersion", kKnownProtocols.contains(asked) ? asked : kProtocol},
                    {"capabilities", QJsonObject{{"tools", QJsonObject{{"listChanged", false}}}}},
-                   {"serverInfo", QJsonObject{{"name", "hx-idm"}, {"version", "0.1.0"}}},
+                   {"serverInfo", QJsonObject{{"name", "hx-idm"}, {"version", HXIDM_VERSION_FULL}}},
                    {"instructions", "Manage HX-IDM downloads. Use download_list to find task ids."}});
     }
     if (method == QLatin1String("ping"))

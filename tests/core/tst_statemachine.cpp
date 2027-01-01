@@ -28,8 +28,8 @@ std::optional<S> expected(S from, E ev)
     case E::RequireSelection:
         return from == S::Resolving || from == S::Downloading ? std::optional(S::Selecting) : std::nullopt;
     case E::SelectFiles: return from == S::Selecting ? std::optional(S::Downloading) : std::nullopt;
-    case E::Requeue:
-        return from != S::Queued && from != S::Completed ? std::optional(S::Queued) : std::nullopt;
+    case E::Requeue:   // Completed too: a multi-file task gets a file it skipped ticked again
+        return from != S::Queued ? std::optional(S::Queued) : std::nullopt;
     case E::Pause: return live && from != S::Paused ? std::optional(S::Paused) : std::nullopt;
     case E::Verify: return from == S::Downloading ? std::optional(S::Verifying) : std::nullopt;
     case E::Seed:

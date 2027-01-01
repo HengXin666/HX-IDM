@@ -67,7 +67,9 @@ public:
 
     virtual TaskProgress progress() const = 0;          // cheap; polled by TaskManager at 4 Hz
     virtual QList<FileEntry> files() const { return {}; }
-    // While Selecting, core calls this for each chosen index and then start(): bt file choice, HLS variant choice.
+    // After selectionRequired core calls this for each index and then start(): every file / options.wantedFiles
+    // at once by default, the user's pick when autoSelect = false. Also later, when the user drops or re-adds a
+    // file (bt file priority; multi: a file job); HLS/DASH take the first wanted index as the variant.
     virtual void setFileWanted(qint32 /*index*/, bool /*wanted*/) {}
     virtual void setMaxConnections(int /*n*/) {}
     // Extra source for the same bytes on a live job (http: another mirror; bt: BEP 19 web seed, add_url_seed).
@@ -77,7 +79,9 @@ public:
 signals:
     void stateChanged(hxidm::TaskState state);          // engine reports only its own phases
     void metadataReady(QString displayName, qint64 total);
-    void selectionRequired(QList<hxidm::FileEntry> options);  // -> TaskState::Selecting
+    // The choice list (bt files, HLS/DASH variants). Core answers it itself (all / wantedFiles / variant "best");
+    // -> TaskState::Selecting only with options.autoSelect = false or when no entry is wanted by default.
+    void selectionRequired(QList<hxidm::FileEntry> options);
     void failed(hxidm::TaskError error);
     // Payload complete and verified. An engine that keeps seeding emits stateChanged(Seeding) right after and
     // stateChanged(Completed) when its ratio / time limit is reached (bt).

@@ -80,6 +80,8 @@ if(HXIDM_BUILD_TESTS)
 
     qt_add_executable(tst_appmodels tests/tst_appmodels.cpp)
     target_link_libraries(tst_appmodels PRIVATE hxidm_appmodels Qt6::Test)
+    target_compile_definitions(tst_appmodels PRIVATE HXIDM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"   # plugins/ manifests
+        HXIDM_PROJECT_VERSION="${PROJECT_VERSION}")
     add_test(NAME app_models COMMAND tst_appmodels)
     set_tests_properties(app_models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -92,6 +94,17 @@ if(HXIDM_BUILD_TESTS)
     target_compile_definitions(tst_tray PRIVATE HXIDM_ICON_DIR="${CMAKE_SOURCE_DIR}/packaging/icons")
     add_test(NAME app_tray COMMAND tst_tray)
     set_tests_properties(app_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+    # PluginForm / PluginsPanel (qml/) on the real HxUi: the json editor, raw text out, list roles.
+    find_package(Qt6 QUIET COMPONENTS QuickTest)
+    if(TARGET Qt6::QuickTest)
+        qt_add_executable(tst_pluginform tests/tst_pluginform.cpp)
+        target_link_libraries(tst_pluginform PRIVATE Qt6::QuickTest Qt6::Quick)
+        hxui_link(tst_pluginform)
+        target_compile_definitions(tst_pluginform PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+        add_test(NAME app_plugin_form COMMAND tst_pluginform)
+        set_tests_properties(app_plugin_form PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    endif()
 
     qt_add_executable(tst_singleinstance tests/tst_singleinstance.cpp)
     target_link_libraries(tst_singleinstance PRIVATE hxidm_appmodels Qt6::Test)
@@ -110,6 +123,12 @@ if(HXIDM_BUILD_TESTS)
     target_link_libraries(tst_filepicker PRIVATE hxidm_filepicker Qt6::Test)
     add_test(NAME app_file_picker COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:tst_filepicker>)
     set_tests_properties(app_file_picker PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+    # `hxidm --version` is project(VERSION) + the git build id (what CI's AppImage smoke test greps for)
+    string(REPLACE "+" "\\+" _version_re "${HXIDM_VERSION_FULL}")
+    add_test(NAME app_version COMMAND hxidm --version)
+    set_tests_properties(app_version PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30
+                         PASS_REGULAR_EXPRESSION " ${_version_re}\n$")
 
     # The whole UI built and torn down 4 times on the real core (scratch dirs): no window left, no RSS growth.
     add_test(NAME app_ui_recreate COMMAND hxidm --recreate-check 4)

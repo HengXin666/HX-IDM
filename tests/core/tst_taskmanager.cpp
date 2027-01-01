@@ -23,8 +23,8 @@ private slots:
     void addRunsToCompletion();
     void maxActivePerQueue();
     void resolverSingleItemRewrites();
-    void resolverSelectionSpawnsChildren();
     void engineSelection();
+    void engineSelectionOnRequest();
     void acceleratorsByPriority();
     void retryWithBackoff();
     void retryGivesUp();
@@ -114,36 +114,38 @@ void TstTaskManager::resolverSingleItemRewrites()
     QCOMPARE(t.spec.source, QStringLiteral("test://cdn/movie"));
     QCOMPARE(t.spec.headers.value("Referer"), QStringLiteral("test://page.test/"));
     QCOMPARE(t.displayName, QStringLiteral("Movie.mp4"));
-}
 
-void TstTaskManager::resolverSelectionSpawnsChildren()
-{
-    PageResolver r;
-    r.items = {ResolvedItem{"ep1", "test://cdn/1", 100}, ResolvedItem{"ep2", "test://cdn/2", 200},
-               ResolvedItem{"ep3", "test://cdn/3", 300}};
-    auto m = make();
-    m->registry().addResolver(&r);
-    const TaskId id = m->add(spec("test://page.test/list"));
-    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Selecting), 5000);
-    QCOMPARE(m->task(id)->files.size(), 3);
-    QCOMPARE(m->task(id)->files[2].path, QStringLiteral("ep3"));
-    m->resolveSelection(id, {0, 2});
-    QCOMPARE(m->tasks().size(), 2);
-    const TaskId child = m->tasks().last().id;
-    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Completed), 5000);
-    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, child), S(Completed), 5000);
-    QCOMPARE(m->task(id)->spec.source, QStringLiteral("test://cdn/1"));
-    QCOMPARE(m->task(child)->spec.source, QStringLiteral("test://cdn/3"));
-    QCOMPARE(m->task(child)->displayName, QStringLiteral("ep3"));
+    r.items = {ResolvedItem{"Show/S1/Ep 1.mp4", "test://cdn/ep1", 400}};   // one file inside a shared folder
+    const TaskId nested = m->add(spec("test://page.test/watch?v=2"));
+    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, nested), S(Completed), 5000);
+    QCOMPARE(m->task(nested)->displayName, QStringLiteral("Ep 1.mp4"));
+    QCOMPARE(m->task(nested)->spec.saveDir, QStringLiteral("/tmp/Show/S1"));
+    QCOMPARE(m->task(nested)->spec.fileName, QStringLiteral("Ep 1.mp4"));
 }
 
 void TstTaskManager::engineSelection()
 {
+    // Default: no stop at Selecting; every file the engine offers is wanted and the job goes on
     auto m = make();
     auto s = spec("test://cdn/torrent");
     s.options.insert("select", true);
     const TaskId id = m->add(s);
+    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Completed), 5000);   // nobody answered a selection
+    QCOMPARE(m_engine.stats.wantedCalls, (QList<QPair<int, bool>>{{0, true}, {1, true}}));
+    QCOMPARE(m->task(id)->files.size(), 2);
+    QCOMPARE(m->task(id)->spec.options.value("variant").toString(), QStringLiteral("best"));
+    QCOMPARE(m->task(id)->spec.options.value("autoSelectAll").toBool(), true);
+}
+
+void TstTaskManager::engineSelectionOnRequest()
+{
+    auto m = make();
+    auto s = spec("test://cdn/torrent");
+    s.options.insert("select", true);
+    s.options.insert("autoSelect", false);
+    const TaskId id = m->add(s);
     QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Selecting), 5000);
+    QVERIFY(!m->task(id)->spec.options.contains("autoSelectAll"));
     QCOMPARE(m->task(id)->files.size(), 2);
     m->resolveSelection(id, {1});
     QCOMPARE(m_engine.stats.wantedCalls, (QList<QPair<int, bool>>{{0, false}, {1, true}}));

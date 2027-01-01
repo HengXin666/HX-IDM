@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "HX-IDM management API",
-  "version": "0.1.0",
+  "version": "set at runtime from project(VERSION), see /api/v1/info",
   "description": "REST management API of HX-IDM. Default http://127.0.0.1:17800. Auth: Authorization: Bearer <token> or X-HXIDM-Token."
  },
  "servers": [
@@ -1470,10 +1470,13 @@
       }
      },
      "options": {
-      "type": "object"
+      "type": "object",
+      "description": "Engine options. wantedFiles: [int] file indices to download (default all); variant: \"best\" (default) or an HLS/DASH variant index."
      },
      "autoSelect": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": true,
+      "description": "Default true: all files / best variant, the download starts at once. Set false to choose yourself: the task stops in \"selecting\"; answer with POST /api/v1/tasks/{id}/selection (MCP: download_selection_*)."
      }
     }
    },

@@ -22,30 +22,48 @@ QVariant TaskListModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= rows_.size())
         return {};
+    if (role == WaitReasonRole)
+        return waitReason(rows_.at(index.row()));
     return roleValue(rows_.at(index.row()), role);
 }
 
+// Per file: bytes on disk and a state from them: done | downloading | pending | skipped (unticked).
 static QVariantList filesOf(const TaskSnapshot &t)
 {
     QVariantList out;
-    for (const auto &f : t.files)
+    const bool moving = isTransferring(t.state);
+    for (const auto &f : t.files) {
+        const double progress = f.size > 0 ? qBound(0.0, double(f.done) / double(f.size), 1.0) : 0.0;
+        const QString state = !f.wanted ? QStringLiteral("skipped")
+            : (f.size > 0 && f.done >= f.size) ? QStringLiteral("done")
+            : (moving && f.done > 0) ? QStringLiteral("downloading") : QStringLiteral("pending");
         out.append(QVariantMap{{QStringLiteral("index"), f.index}, {QStringLiteral("path"), f.path},
                                {QStringLiteral("size"), double(f.size)}, {QStringLiteral("done"), double(f.done)},
-                               {QStringLiteral("wanted"), f.wanted}, {QStringLiteral("priority"), f.priority}});
+                               {QStringLiteral("wanted"), f.wanted}, {QStringLiteral("priority"), f.priority},
+                               {QStringLiteral("progress"), progress}, {QStringLiteral("state"), state}});
+    }
     return out;
 }
 
-static QVariantList segmentsOf(const TaskProgress &p)
+static QVariantList segmentsOf(const TaskSnapshot &t)
 {
     static const char *states[] = {"pending", "active", "slow", "done", "failed"};
     QVariantList out;
-    for (const auto &s : p.segments) {
+    for (const auto &s : t.progress.segments) {
         const qint64 len = s.end < 0 ? -1 : s.end - s.begin;
-        out.append(QVariantMap{{QStringLiteral("begin"), double(s.begin)}, {QStringLiteral("end"), double(s.end)},
+        // Multi-file: file = row in files, begin / end inside that file (taskBegin / taskEnd keep the task
+        // offsets); file -1 and task offsets otherwise.
+        qint64 base = 0;
+        const int file = fileRowAtOffset(t, s.begin, &base);
+        const qint64 shift = file >= 0 ? base : 0;
+        out.append(QVariantMap{{QStringLiteral("begin"), double(s.begin - shift)},
+                               {QStringLiteral("end"), double(s.end >= 0 ? s.end - shift : s.end)},
+                               {QStringLiteral("taskBegin"), double(s.begin)}, {QStringLiteral("taskEnd"), double(s.end)},
                                {QStringLiteral("done"), double(s.done)}, {QStringLiteral("worker"), s.worker},
                                {QStringLiteral("state"), QString::fromLatin1(states[int(s.state)])},
                                {QStringLiteral("speed"), double(s.speed)},
-                               {QStringLiteral("progress"), len > 0 ? double(s.done) / double(len) : 0.0}});
+                               {QStringLiteral("progress"), len > 0 ? double(s.done) / double(len) : 0.0},
+                               {QStringLiteral("file"), file}});
     }
     return out;
 }
@@ -55,12 +73,15 @@ QVariant TaskListModel::roleValue(const TaskSnapshot &t, int role)
     const auto &p = t.progress;
     switch (role) {
     case IdRole: return qulonglong(t.id.value);
-    case NameRole: return t.displayName.isEmpty() ? nameFromSource(t.spec.source) : t.displayName;
+    case NameRole: return displayNameOf(t);
     case StateRole: return stateKey(t.state);
-    case TotalRole: return double(p.total);
+    case TotalRole: return double(totalOf(t));
     case DoneRole: return double(p.done);
-    case ProgressRole: return p.total > 0 ? qBound(0.0, double(p.done) / double(p.total), 1.0)
-                                          : (t.state == TaskState::Completed ? 1.0 : 0.0);
+    case ProgressRole: {
+        const qint64 total = totalOf(t);
+        return total > 0 ? qBound(0.0, double(p.done) / double(total), 1.0)
+                         : (t.state == TaskState::Completed ? 1.0 : 0.0);
+    }
     case DownSpeedRole: return double(p.downSpeed);
     case UpSpeedRole: return double(p.upSpeed);
     case EtaRole: return double(etaSeconds(p));
@@ -68,12 +89,12 @@ QVariant TaskListModel::roleValue(const TaskSnapshot &t, int role)
     case SeedsRole: return p.seeds;
     case EngineRole: return t.engine;
     case QueueRole: return t.spec.queue;
-    case SeriesRole: return seriesKey(t.displayName.isEmpty() ? nameFromSource(t.spec.source) : t.displayName);
+    case SeriesRole: return seriesKey(displayNameOf(t));
     case ErrorRole: return t.error.message;
     case SegmentsLevelsRole: return levelsOf(p.map);
     case MapPartsRole: return mapParts(p.map);
     case FilesRole: return filesOf(t);
-    case SegmentsRole: return segmentsOf(p);
+    case SegmentsRole: return segmentsOf(t);
     case CategoryRole: return categoryOf(t);
     case SourceRole: return t.spec.source;
     case SaveDirRole: return t.spec.saveDir;
@@ -81,6 +102,13 @@ QVariant TaskListModel::roleValue(const TaskSnapshot &t, int role)
     case TrackersRole: return trackersOf(t.spec.source);
     case CreatedRole: return t.createdAt;
     case StageRole: return p.stage;
+    case StateLabelRole: return stateLabel(t);
+    case FileCountRole: return fileCountOf(t);
+    case TransferringRole: return isTransferring(t.state);
+    case TotalExactRole: return totalExactOf(t);
+    case WaitReasonRole: return waitReasonOf(t, {}, 0, QDateTime::currentDateTime());   // model: waitReason()
+    case FinishedAtRole: return t.finishedAt;
+    case SourceHostRole: return sourceHostOf(t.spec.source);
     }
     return {};
 }
@@ -94,7 +122,10 @@ QHash<int, QByteArray> TaskListModel::roleNames() const
             {MapPartsRole, "mapParts"}, {FilesRole, "files"}, {SegmentsRole, "segments"},
             {CategoryRole, "category"}, {SourceRole, "source"}, {SaveDirRole, "saveDir"},
             {MirrorsRole, "mirrors"}, {TrackersRole, "trackers"}, {CreatedRole, "createdAt"},
-            {StageRole, "stage"}};
+            {StageRole, "stage"},
+            {StateLabelRole, "stateLabel"}, {FileCountRole, "fileCount"}, {TransferringRole, "transferring"},
+            {TotalExactRole, "totalExact"}, {WaitReasonRole, "waitReason"}, {FinishedAtRole, "finishedAt"},
+            {SourceHostRole, "sourceHost"}};
 }
 
 const TaskSnapshot *TaskListModel::snapshotAt(int row) const
@@ -118,8 +149,44 @@ QVariantMap TaskListModel::get(qulonglong id) const
         return out;
     const auto names = roleNames();
     for (auto it = names.begin(); it != names.end(); ++it)
-        out.insert(QString::fromLatin1(it.value()), roleValue(rows_.at(row), it.key()));
+        out.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
     return out;
+}
+
+QStringList TaskListModel::statesOf(const QVariantList &ids) const
+{
+    QStringList out;
+    out.reserve(ids.size());
+    for (const auto &v : ids) {
+        const int row = rowOf(TaskId{v.toULongLong()});
+        out.append(row < 0 ? QString() : stateKey(rows_.at(row).state));
+    }
+    return out;
+}
+
+QString TaskListModel::waitReason(const TaskSnapshot &t) const
+{
+    if (t.state != TaskState::Queued || !tasks_)
+        return {};
+    return waitReasonOf(t, tasks_->queues(), slotsTaken_.value(t.spec.queue), QDateTime::currentDateTime());
+}
+
+void TaskListModel::refreshWaitReasons()
+{
+    touchQueued({});
+}
+
+void TaskListModel::touchQueued(const QString &queue)
+{
+    for (int r = 0; r < rows_.size(); ++r)
+        if (rows_.at(r).state == TaskState::Queued && (queue.isEmpty() || rows_.at(r).spec.queue == queue))
+            emit dataChanged(index(r), index(r), {WaitReasonRole});
+}
+
+void TaskListModel::bumpStateRev()
+{
+    ++stateRev_;
+    emit stateRevChanged();
 }
 
 qulonglong TaskListModel::idOfName(const QString &name) const
@@ -136,6 +203,7 @@ void TaskListModel::reload()
     rows_ = tasks_ ? tasks_->tasks() : QList<TaskSnapshot>{};
     endResetModel();
     recount();
+    bumpStateRev();
 }
 
 void TaskListModel::onAdded(TaskId id)
@@ -147,6 +215,8 @@ void TaskListModel::onAdded(TaskId id)
     rows_.append(*snap);
     endInsertRows();
     recount();
+    bumpStateRev();
+    touchQueued(snap->spec.queue);
 }
 
 void TaskListModel::onChanged(TaskId id)
@@ -155,12 +225,22 @@ void TaskListModel::onChanged(TaskId id)
     const auto snap = tasks_->task(id);
     if (row < 0 || !snap)
         return onAdded(id);
-    const bool countsMove = rows_.at(row).state != snap->state || rows_.at(row).spec.queue != snap->spec.queue;
+    const bool stateMoved = rows_.at(row).state != snap->state;
+    const QString oldQueue = rows_.at(row).spec.queue;
+    const bool queueMoved = oldQueue != snap->spec.queue;
+    const bool countsMove = stateMoved || queueMoved || categoryOf(rows_.at(row)) != categoryOf(*snap);
     rows_[row] = *snap;
     emit dataChanged(index(row), index(row));
     emit taskUpdated(id.value);
     if (countsMove)
         recount();
+    if (stateMoved)
+        bumpStateRev();
+    if (stateMoved || queueMoved) {   // a slot freed or taken: the queue's waiting rows say so
+        touchQueued(snap->spec.queue);
+        if (queueMoved)
+            touchQueued(oldQueue);
+    }
 }
 
 void TaskListModel::onRemoved(TaskId id)
@@ -169,26 +249,41 @@ void TaskListModel::onRemoved(TaskId id)
     if (row < 0)
         return;
     beginRemoveRows({}, row, row);
+    const QString queue = rows_.at(row).spec.queue;
     rows_.removeAt(row);
     endRemoveRows();
     recount();
+    bumpStateRev();
+    touchQueued(queue);
 }
 
 void TaskListModel::recount()
 {
     QVariantMap c;
+    QHash<QString, int> taken;
     auto bump = [&c](const QString &k) { c[k] = c.value(k).toInt() + 1; };
     for (const auto &t : rows_) {
         bump(QStringLiteral("all"));
         if (isActive(t.state))
             bump(QStringLiteral("downloading"));
+        if (t.state == TaskState::Queued)
+            bump(QStringLiteral("queued"));
+        if (isTransferring(t.state))
+            bump(QStringLiteral("transferring"));
+        if (holdsQueueSlot(t.state))
+            ++taken[t.spec.queue];
+        if (t.state == TaskState::Selecting)
+            bump(QStringLiteral("selecting"));
         if (t.state == TaskState::Completed || t.state == TaskState::Seeding)
             bump(QStringLiteral("completed"));
-        if (t.state == TaskState::Paused || t.state == TaskState::Failed)
+        if (t.state == TaskState::Paused)
             bump(QStringLiteral("paused"));
+        if (t.state == TaskState::Failed)
+            bump(QStringLiteral("failed"));
         bump(QStringLiteral("cat:") + categoryOf(t));
         bump(QStringLiteral("queue:") + t.spec.queue);
     }
+    slotsTaken_ = taken;
     if (c != counts_) {
         counts_ = c;
         emit countsChanged();

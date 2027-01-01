@@ -2,7 +2,7 @@
   "id": "hx.generic-media-sniffer",
   "name": "通用媒体嗅探",
   "version": "1.0.0",
-  "description": "抓取网页, 找出 <video>/<source>/og:video 以及页面里的 .m3u8 / .mp4 / .mpd 等媒体地址",
+  "description": "抓取网页，找出 <video>/<source>/og:video 以及页面里的 .m3u8 / .mp4 / .mpd 等媒体地址",
   "kind": ["resolver"],
   "matches": ["^https?://(?!pan\\.quark\\.cn/s/)(?!.*\\.(zip|rar|7z|exe|msi|dmg|iso|apk|mp4|m3u8|mpd|mkv|webm|flv|mp3|torrent)(\\?|#|$))"],
   "priority": 0,
@@ -10,7 +10,7 @@
     "type": "object",
     "properties": {
       "userAgent": { "type": "string", "title": "User-Agent", "default": "Mozilla/5.0 HX-IDM" },
-      "extensions": { "type": "string", "title": "识别的扩展名 (| 分隔)", "default": "m3u8|mp4|webm|mpd|flv|mkv|mov|m4v" }
+      "extensions": { "type": "string", "title": "识别的扩展名（用 | 分隔）", "default": "m3u8|mp4|webm|mpd|flv|mkv|mov|m4v" }
     }
   }
 }

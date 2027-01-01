@@ -1,9 +1,12 @@
 #include "TaskManagerImpl.h"
 
 #include "Log.h"
+#include "MultiJob.h"
+#include "ResolvedItems.h"
 #include "SourceParser.h"
 
 #include <QDir>
+#include <QUrl>
 
 namespace hxidm::core {
 
@@ -106,6 +109,9 @@ void TaskManagerImpl::restore()
         if (holdsSlot(s.state) || s.state == TaskState::Selecting || s.state == TaskState::Seeding) {
             if (s.state == TaskState::Selecting && t->rec.stage == PipelineStage::Accelerate)
                 t->rec.stage = PipelineStage::Resolve;
+            // Saved before files started at once: it was waiting for the user, so it asks again
+            if (s.state == TaskState::Selecting && !s.spec.options.contains(QStringLiteral("autoSelect")))
+                s.spec.options.insert(QStringLiteral("autoSelect"), false);
             s.state = TaskState::Queued;
             m_store.saveTask(t->rec);
         }
@@ -125,6 +131,12 @@ TaskId TaskManagerImpl::add(TaskSpec spec)
     if (spec.saveDir.isEmpty())
         spec.saveDir = parsed.saveDir;
     spec.mirrors += parsed.mirrors;
+    if (autoSelects(spec)) {   // start right away: every file, the best variant; files are dropped later
+        if (!presetWanted(spec) && !spec.options.contains(QStringLiteral("autoSelectAll")))
+            spec.options.insert(QStringLiteral("autoSelectAll"), true);
+        if (!presetWanted(spec) && !spec.options.contains(QStringLiteral("variant")))   // a preset names it
+            spec.options.insert(QStringLiteral("variant"), QStringLiteral("best"));
+    }
     const TaskId id = insertTask(std::move(spec), PipelineStage::Resolve, parsed.displayName);
     if (parsed.size >= 0)
         find(id)->snap().progress.total = parsed.size;
@@ -218,6 +230,12 @@ void TaskManagerImpl::remove(TaskId id, bool deleteFiles)
         return;
     std::unique_ptr<Task> t = std::move(it->second);
     m_tasks.erase(it);
+    if (!t->job && deleteFiles && MultiJob::isState(t->rec.resume)) {   // its part files outlive the job
+        const auto &s = t->snap();
+        JobContext ctx{s.id, s.spec, t->rec.resume, &m_bandwidth,
+                       QDir(s.spec.saveDir).filePath(QStringLiteral(".hxidm/%1").arg(s.id.value))};
+        MultiJob(ctx, [](const TaskSpec &) -> Engine * { return nullptr; }).cancel(true);
+    }
     if (t->job)
         t->job->cancel(deleteFiles);
     t->job.reset();
@@ -248,13 +266,21 @@ void TaskManagerImpl::setFileWanted(TaskId id, qint32 index, bool wanted)
     Task *t = find(id);
     if (!t)
         return;
+    bool pending = false;   // ticked a file that is not on disk yet
     for (auto &f : t->snap().files) {
-        if (f.index == index)
+        if (f.index == index) {
+            pending = wanted && !f.wanted && (f.size < 0 || f.done < f.size);
             f.wanted = wanted;
+        }
     }
     if (t->job)
         t->job->setFileWanted(index, wanted);
     persist(*t);
+    // A finished multi-file task runs again for it (the job restarts from its saved state, done files stay)
+    if (pending && !t->job && t->snap().state == TaskState::Completed && MultiJob::isState(t->rec.resume)) {
+        t->snap().finishedAt = {};
+        fire(*t, StateEvent::Requeue);
+    }
 }
 
 void TaskManagerImpl::moveToQueue(TaskId id, const QString &queue)
@@ -279,6 +305,54 @@ void TaskManagerImpl::addMirror(TaskId id, const QString &url)
     if (t->job)
         t->job->addMirror(url);   // live source; the spec keeps it for a job built later
     persist(*t);
+}
+
+bool TaskManagerImpl::relink(qulonglong rawId, const QString &rawUrl)
+{
+    const TaskId id{rawId};
+    Task *t = find(id);
+    const QString url = rawUrl.trimmed();
+    const QUrl parsed(url, QUrl::StrictMode);
+    static const QStringList kSchemes{QStringLiteral("http"), QStringLiteral("https"), QStringLiteral("ftp"),
+                                      QStringLiteral("ftps")};
+    if (!t || !parsed.isValid() || parsed.host().isEmpty() || !kSchemes.contains(parsed.scheme().toLower()))
+        return false;
+    auto &s = t->snap();
+    const bool multi = !t->items.isEmpty() || MultiJob::isState(t->rec.resume) || s.engine == QStringLiteral("multi")
+                       || s.files.size() > 1;
+    if (multi || s.engine == QStringLiteral("bt"))
+        return false;
+    switch (s.state) {
+    case TaskState::Queued:
+    case TaskState::Paused:
+    case TaskState::Failed:
+        break;
+    case TaskState::Resolving:
+    case TaskState::Downloading:
+        pause(id);   // stops the worker and saves its segment table
+        if (t->snap().state != TaskState::Paused)
+            return false;
+        break;
+    default:   // Selecting, Verifying, Completed, Seeding: nothing to fetch from a link
+        return false;
+    }
+    const QString old = s.spec.source;
+    dropJob(*t);   // the next job is built from the new spec, resuming from the saved blob
+    ++t->generation;
+    s.spec.source = url;
+    s.spec.mirrors.removeAll(old);   // the stale link is no source any more
+    s.spec.mirrors.removeAll(url);
+    if (t->rec.stage != PipelineStage::Resolve)
+        t->rec.stage = PipelineStage::Accelerate;   // accelerators see the new link; resolvers already ran
+    t->rec.retries = 0;
+    t->retryAt.reset();
+    s.error = {};
+    qCInfo(lcCore) << "task" << id.value << "relinked";
+    if (s.state == TaskState::Paused || s.state == TaskState::Failed)
+        fire(*t, StateEvent::Requeue);
+    persist(*t);
+    scheduleSoon();
+    return true;
 }
 
 QList<TaskSnapshot> TaskManagerImpl::tasks() const

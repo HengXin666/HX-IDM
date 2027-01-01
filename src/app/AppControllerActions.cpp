@@ -63,7 +63,7 @@ void AppController::runTaskAction(qulonglong id, const QString &actionId, const 
             label = a.label;
     log(TaskId{id}, tr("%1 …").arg(label));
     e->runAction(*t, actionId, args).then(this, [this, id, actionId, label](const TaskActionResult &r) {
-        log(TaskId{id}, tr("%1: %2").arg(label, r.message));
+        log(TaskId{id}, tr("%1：%2").arg(label, r.message));
         if (r.ok && r.restart)
             tm_->start(TaskId{id});
         emit taskActionDone(id, actionId, r.ok, r.message);

@@ -2,6 +2,8 @@
 #include "auth.h"
 #include "taskjson.h"
 
+#include <hxidm/version.h>
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -256,7 +258,7 @@ QJsonValue Aria2Rpc::dispatch(const QString &method, QJsonArray params, bool pre
     if (method == QLatin1String("aria2.getVersion"))
         return QJsonObject{{"version", "1.37.0"},
                            {"enabledFeatures", QJsonArray{"BitTorrent", "HTTPS", "WebSocket"}},
-                           {"hxidm", "0.1.0"}};
+                           {"hxidm", HXIDM_VERSION_FULL}};
     if (method == QLatin1String("aria2.getSessionInfo"))
         return QJsonObject{{"sessionId", "hxidm"}};
     if (method == QLatin1String("system.multicall"))

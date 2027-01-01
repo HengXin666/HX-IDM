@@ -37,14 +37,23 @@ private:
     QList<Hook *> hooks_;
 };
 
-// Answers every http(s) / magnet / .torrent source with a plausible name and size (stable per url).
+// Answers every http(s) / magnet / .torrent source with a name and size (stable per url). The demo's tasks take their
+// files and sizes from the same catalogue, so the new-download preview and the task it becomes always agree.
+// Answers arrive after a short delay (metadata / probe time), so the dialog shows its 获取中 state.
 class DemoResolver final : public Resolver {
 public:
     QString id() const override { return QStringLiteral("demo.preview"); }
     QString name() const override { return QStringLiteral("演示解析"); }
     bool matches(const QUrl &url) const override;
     QFuture<ResolveResult> resolve(const QUrl &url, const QHash<QString, QString> &headers) override;
-    static QList<ResolvedItem> torrentFiles(const QString &title);
+    // Torrent files for a magnet / .torrent source (by info-hash, then by name) or a bare title; titled
+    // "<torrent name>/<file>". Known demo torrents have their real file lists; any other gets its own sizes.
+    static QList<ResolvedItem> torrentFiles(const QString &sourceOrTitle);
+    // QQ 闪传 share (qfile.qq.com/q/<code>): items titled "<share name>/<file>", like the qq-flash-transfer plugin
+    static QList<ResolvedItem> shareFiles(const QString &code);
+    // Size of a plain http(s) / ftp file: the real size for known demo links, else one fitting its type.
+    static qint64 httpSize(const QString &source);
+    static int delayMs;   // answer delay (tests set 0)
 };
 
 } // namespace hxidm::app

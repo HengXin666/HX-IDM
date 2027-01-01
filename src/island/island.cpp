@@ -34,13 +34,19 @@ qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 IslandProvider::IslandProvider(TaskManager &tasks, QObject *parent)
     : QObject(parent), m_tasks(tasks), m_open([](const QUrl &u) { QDesktopServices::openUrl(u); })
 {
-    for (const TaskSnapshot &t : m_tasks.tasks())
+    m_clock.start();
+    for (const TaskSnapshot &t : m_tasks.tasks()) {
         m_states.insert(t.id, t.state);
+        if (t.state == TaskState::Selecting)   // waiting since before we started: no grace left
+            m_selectingSince.insert(t.id, -qint64(kPreselectedGraceMs));
+    }
     m_lastCards = buildCards(m_tasks.tasks());
     m_updatedAt = nowMs();
     m_sinceChanged.start();
     m_speedTimer.setSingleShot(true);
     connect(&m_speedTimer, &QTimer::timeout, this, &IslandProvider::evaluate);
+    m_selectTimer.setSingleShot(true);
+    connect(&m_selectTimer, &QTimer::timeout, this, &IslandProvider::evaluate);
     connect(&m_tasks, &TaskManager::taskAdded, this, &IslandProvider::onTaskChanged);
     connect(&m_tasks, &TaskManager::taskChanged, this, &IslandProvider::onTaskChanged);
     connect(&m_tasks, &TaskManager::taskRemoved, this, &IslandProvider::onTaskRemoved);
@@ -103,7 +109,8 @@ QString IslandProvider::cardsJson() const
 {
     if (!m_enabled)
         return QStringLiteral("[]");
-    QJsonArray cards = buildCards(m_tasks.tasks());
+    const QList<TaskSnapshot> tasks = m_tasks.tasks();
+    QJsonArray cards = buildCards(tasks, quietSelecting(tasks, nullptr));
     for (auto it = cards.begin(); it != cards.end(); ++it) {
         QJsonObject c = it->toObject();
         c[QStringLiteral("updatedAt")] = m_updatedAt;
@@ -135,6 +142,7 @@ void IslandProvider::onTaskChanged(TaskId id)
     const auto prev = m_states.constFind(id);
     if (prev == m_states.constEnd() || *prev != t->state) {
         m_states.insert(id, t->state);
+        trackSelecting(*t);
         evaluate();
     } else if (isTransferring(t->state) || (t->state == TaskState::Seeding && anyTransferring())) {
         scheduleSpeedUpdate();   // seeding alone shows no card, so it never wakes us
@@ -148,8 +156,35 @@ bool IslandProvider::anyTransferring() const
 
 void IslandProvider::onTaskRemoved(TaskId id)
 {
+    m_selectingSince.remove(id);
     if (m_states.remove(id))
         evaluate();
+}
+
+void IslandProvider::trackSelecting(const TaskSnapshot &t)
+{
+    if (t.state != TaskState::Selecting)
+        m_selectingSince.remove(t.id);
+    else if (!m_selectingSince.contains(t.id))
+        m_selectingSince.insert(t.id, m_clock.elapsed());
+}
+
+QSet<TaskId> IslandProvider::quietSelecting(const QList<TaskSnapshot> &tasks, qint64 *nextDue) const
+{
+    const qint64 now = m_clock.elapsed();
+    QSet<TaskId> quiet;
+    for (const TaskSnapshot &t : tasks) {
+        const auto since = m_selectingSince.constFind(t.id);
+        if (t.state != TaskState::Selecting || since == m_selectingSince.constEnd())
+            continue;
+        const qint64 left = *since + (preselected(t) ? m_preselectedGraceMs : m_selectGraceMs) - now;
+        if (left > 0) {
+            quiet.insert(t.id);
+            if (nextDue)
+                *nextDue = *nextDue < 0 ? left : std::min(*nextDue, left);
+        }
+    }
+    return quiet;
 }
 
 void IslandProvider::scheduleSpeedUpdate()
@@ -162,7 +197,13 @@ void IslandProvider::scheduleSpeedUpdate()
 void IslandProvider::evaluate()
 {
     m_speedTimer.stop();
-    const QJsonArray cards = buildCards(m_tasks.tasks());
+    const QList<TaskSnapshot> tasks = m_tasks.tasks();
+    qint64 nextDue = -1;
+    const QJsonArray cards = buildCards(tasks, quietSelecting(tasks, &nextDue));
+    if (nextDue >= 0)
+        m_selectTimer.start(int(nextDue));
+    else
+        m_selectTimer.stop();
     if (cards == m_lastCards)
         return;
     m_lastCards = cards;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(HX-IDM VERSION 0.1.0 LANGUAGES CXX)
+project(HX-IDM VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,11 +16,15 @@ qt_standard_project_setup(REQUIRES 6.8)
 
 option(HXIDM_BUILD_TESTS "Build tests" ON)
 
+# The version: project(VERSION) above is the only place it is written (CI and packaging/build-appimage.sh read it
+# from there too); the build id comes from git. Everything includes <hxidm/version.h> through hxidm::contract.
+include(cmake/HxidmVersion.cmake)
+
 # Contract headers: the only thing modules share.
 add_library(hxidm_contract INTERFACE)
 add_library(hxidm::contract ALIAS hxidm_contract)
 target_include_directories(hxidm_contract INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(hxidm_contract INTERFACE Qt6::Core Qt6::Concurrent)
+target_link_libraries(hxidm_contract INTERFACE Qt6::Core Qt6::Concurrent hxidm::version)
 # Q_OBJECT classes in contract headers need moc once.
 add_library(hxidm_contract_moc STATIC include/hxidm/engine.h include/hxidm/services.h)
 target_link_libraries(hxidm_contract_moc PUBLIC hxidm_contract)

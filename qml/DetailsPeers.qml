@@ -1,5 +1,5 @@
-// DetailsPeers: the 节点与 Tracker / 连接与镜像 tab: live counts, the trackers from the magnet link and the
-// mirrors (BEP 19 web seeds for BitTorrent) with a button to add one.
+// DetailsPeers: the 用户与 Tracker / 连接与镜像 tab: live counts, the trackers from the magnet link and the
+// mirrors (web seeds for BitTorrent) with a button to add one.
 import QtQuick
 import QtQuick.Layouts
 import HxUi
@@ -23,8 +23,8 @@ Flickable {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space4
-            StatTile { Layout.fillWidth: true; value: String(view.t.connections || 0); caption: view.bt ? qsTr("已连接节点") : qsTr("活动连接"); tint: Theme.brand }
-            StatTile { Layout.fillWidth: true; visible: view.bt; value: String(view.t.seeds || 0); caption: qsTr("种子"); tint: Theme.success }
+            StatTile { Layout.fillWidth: true; value: String(view.t.connections || 0); caption: view.bt ? qsTr("已连接用户") : qsTr("活动连接"); tint: Theme.brand }
+            StatTile { Layout.fillWidth: true; visible: view.bt; value: String(view.t.seeds || 0); caption: qsTr("做种"); tint: Theme.success }
             StatTile { Layout.fillWidth: true; value: Fmt.speed(view.t.downSpeed || 0, HxUtil.formatBytes); caption: qsTr("下载"); tint: Theme.chart2 }
             StatTile { Layout.fillWidth: true; visible: view.bt; value: Fmt.speed(view.t.upSpeed || 0, HxUtil.formatBytes); caption: qsTr("上传"); tint: Theme.chart1 }
         }
@@ -50,7 +50,7 @@ Flickable {
         }
         Text {
             visible: view.bt && (view.t.trackers || []).length === 0
-            text: qsTr("没有 Tracker, 仅靠 DHT / PEX 找节点")
+            text: qsTr("没有 Tracker，只靠 DHT 和 PEX 找用户")
             color: Theme.textFaint
             font.pixelSize: Theme.fontSmall
         }
@@ -71,8 +71,9 @@ Flickable {
             model: view.t.mirrors || []
             KeyValueRow {
                 required property string modelData
+                required property int index
                 Layout.fillWidth: true
-                key: view.bt ? "BEP 19" : qsTr("镜像")
+                key: "#" + (index + 1)
                 value: modelData
                 mono: true
                 copyable: true
@@ -80,7 +81,7 @@ Flickable {
         }
         Text {
             visible: (view.t.mirrors || []).length === 0
-            text: view.bt ? qsTr("还没有 web seed") : qsTr("还没有镜像; 同一文件的其他地址可以一起分段下载")
+            text: view.bt ? qsTr("还没有 web seed") : qsTr("还没有镜像；同一文件的其他地址可以一起分段下载")
             color: Theme.textFaint
             font.pixelSize: Theme.fontSmall
         }

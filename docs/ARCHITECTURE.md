@@ -28,7 +28,10 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
 - `TaskId` branded integer. `TaskSnapshot` is the read model; only `TaskManager` builds it.
 - `TaskState` is one state machine for every protocol:
   `Queued → Resolving → (Selecting →) Downloading ⇄ Paused → Verifying → Completed | Seeding`, any → `Failed`,
-  `Failed → Queued` on retry. Transitions are a table in `src/core/TaskStateMachine.cpp`, not scattered ifs.
+  `Failed → Queued` on retry (also after `relink`, which swaps a single-file task's stale link and keeps its bytes),
+  `Completed → Queued` when a file of a finished multi-file task is ticked again (`setFileWanted`; the job restarts
+  from its saved state, done files stay). Transitions are a table in `src/core/TaskStateMachine.cpp`, not scattered
+  ifs.
 - `Segment` is the HTTP unit of work; `ProgressMap` is the protocol-neutral cell bar the UI draws
   (HTTP segments, BT pieces, HLS fragments all reduce to it).
 - `Job::saveState()` is an opaque resume blob; core persists it every 2 s while the job runs and on pause/exit.
@@ -36,9 +39,16 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
 - Seeding order (bt): the job emits `finished()` when the wanted payload is done (core: → `Completed`, event
   Completed), then `stateChanged(Seeding)` (`Completed → Seeding`, no second event), and `stateChanged(Completed)`
   when the ratio / time limit is reached (`Seeding → Completed`, job dropped).
-- Selection: while `Selecting`, `TaskManager::resolveSelection` calls `Job::setFileWanted(i, false)` for unpicked
-  entries, `setFileWanted(i, true)` for picked ones in the user's order, then `start()`. bt reads it as file
-  priorities; HLS/DASH take the first wanted index as the variant and continue on their own.
+- Selection: default is no prompt. `add()` downloads every file and the best variant at once; the user drops files
+  later in the files list (`TaskManager::setFileWanted`, also while downloading). `Selecting` only when the caller
+  sets `options.autoSelect = false` or the engine has no default. Task options:
+  - `autoSelect` (default true): false = stop in `Selecting` and wait for `resolveSelection` (API/MCP `download_selection_*`).
+  - `wantedFiles` ([int]): file indices picked up front (new-download preview); absent = all. Core applies it
+    to a multi-item resolve and to `selectionRequired`, so no prompt follows.
+  - `autoSelectAll` (bt) and `variant` (`best` | `worst` | index, HLS/DASH): set by `add()` when auto-selecting.
+- `resolveSelection` calls `Job::setFileWanted(i, false)` for unpicked entries, `setFileWanted(i, true)` for picked
+  ones in the user's order, then `start()`. bt reads it as file priorities; HLS/DASH take the first wanted index
+  as the variant and continue on their own.
 
 ## 3. Engines (`include/hxidm/engine.h`)
 
@@ -47,6 +57,7 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
 | `http` | src/engines/http | W1 | libcurl multi on a worker thread. Dynamic segmentation: start with N ranges, split the largest remaining range when a worker frees up, steal from slow segments (speed < 30% of median for 5 s), mirrors as extra sources, resume via saved segments, If-Range/ETag check, sha256/md5 verify, sparse preallocated file. FTP via the same libcurl path (`ftp://`). |
 | `bt` | src/engines/bt | W2 | libtorrent-rasterbar 2.x. magnet + .torrent, DHT/PEX/LSD/UPnP/NAT-PMP, file selection (`selectionRequired`), seeding with ratio/time limits, BEP 19 web seeds via `mirrors`, piece map → `ProgressMap`, resume data → `saveState`. |
 | `hls` / `dash` | src/engines/media | W8 | m3u8 master/variant, AES-128 decrypt, fragment parallelism over the http engine's fetcher, variant selection, mux via ffmpeg if found (hook), DASH MPD basic. |
+| `multi` | src/core (`MultiJob`) | W3 | not registered: core's own job for a resolve with several items (a share). One task, one engine job per wanted file (`kParallel` at once), files laid out back to back in one progress/map; `setFileWanted` adds or drops a file live. |
 
 `Registry::engineFor` picks `spec.engine` if set, else the highest `score()`. A plugin can outrank `http` for one site.
 
@@ -60,7 +71,10 @@ from them exactly and still charges moved bytes to the buckets so http and bt sh
 - C++: Qt plugin implementing `hxidm::Plugin` (`HxIdmPlugin_iid`), loaded by `PluginHost` from `<AppData>/plugins` and `<app>/plugins`.
 - Script: folder `manifest.json` + `main.js` (QJSEngine, sandboxed `fetch`, `cookies`, `log`, `settings`) exposing
   `resolve(url, headers)` and/or `accelerate(spec)`. Wrapped as `Resolver` / `Accelerator`.
-- Pipeline on `TaskManager::add`: resolvers matching the url → (maybe a selection) → accelerators by priority → engine.
+- Pipeline on `TaskManager::add`: resolvers matching the url → one item: it becomes the task's source (its title is
+  the file name) → accelerators by priority → engine; several items: one task, engine `multi` (`MultiJob`), all
+  items or `options.wantedFiles`, no prompt unless `autoSelect = false`. A resolver puts a folder in `title`
+  (`share/a.mp4`) only for several items.
 - Per-plugin settings persisted in Store, rendered from `settingsSchema` on the settings page. Enable/disable at runtime.
 - Examples in `plugins/`: `example-resolver` (JS, generic page media sniffer), `example-accelerator` (JS, mirror list), `example-cpp` (C++ hook).
 - Site engines (netdisk shares that need several authed calls, side effects and cleanup) are C++ plugins providing an
@@ -141,6 +155,7 @@ HX-UI-Qt via FetchContent pinned tag. Targets: one static lib per module (`hxidm
 | W5 | QML app, models, controller, tray | src/app, qml/, assets |
 | W6 | HX-UI-Qt components + PR | HX-UI-Qt repo only |
 | W7 | REST, aria2 RPC, MCP, CLI, browser extension + native host | src/api, cli/, browser/, tests/api |
+| W7 | HX-Island provider (D-Bus cards, `docs/island.md`) | src/island, tests/island |
 | W8 | HLS/DASH engine, RSS, webhooks hook, post-processing hooks | src/engines/media, src/rss, src/hooks, tests/media |
 
 ## 10. Deferred contract proposals
@@ -153,6 +168,6 @@ Deferred, as written in `docs/proposals/`:
 - W5 #1: peers / trackers / task log on `TaskSnapshot` (app builds a log from events).
 - W5 #2, W7 #1: a `PluginHost` interface in the contract (app wires `PluginHost` directly in `src/app/wiring.cpp`).
 - W5 #3: `TaskManager::preview(TaskSpec)`.
-- W5 #4: core honouring `options.wantedIndices` at add time (app answers `Selecting` itself).
+- W5 #4: done as `options.wantedFiles`, honoured by core at add time (see §2 Selection).
 - W5 #5: an RSS interface in services.h (app talks to `hxidm::rss::RssService` directly).
 - W7 #3: `PendingSelection { requestId, kind, options }` on `TaskSnapshot`.

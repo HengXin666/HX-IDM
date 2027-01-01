@@ -2,7 +2,7 @@
   "id": "hx.netdisk-template",
   "name": "网盘解析模板",
   "version": "0.1.0",
-  "description": "网盘分享链接 -> 直链 的解析器骨架. 复制本目录, 改 id / matches / API 即可接入具体网盘",
+  "description": "把网盘分享链接解析成直链的解析器骨架。复制本目录，改 id / matches / API 即可接入具体网盘",
   "kind": ["resolver"],
   "matches": ["^https?://pan\\.example\\.com/s/[A-Za-z0-9_-]+"],
   "priority": 0,

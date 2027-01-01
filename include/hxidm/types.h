@@ -27,7 +27,7 @@ inline size_t qHash(TaskId id, size_t seed = 0) noexcept { return ::qHash(id.val
 enum class TaskState : std::uint8_t {
     Queued,       // waiting for a queue slot
     Resolving,    // resolver plugins / metadata fetch (HEAD, magnet metadata, HLS playlist)
-    Selecting,    // waiting for the user to pick files / variant (PendingSelection set)
+    Selecting,    // waiting for the user to pick files / variant; only with options.autoSelect = false (or no default)
     Downloading,
     Paused,
     Seeding,      // BitTorrent only, payload complete

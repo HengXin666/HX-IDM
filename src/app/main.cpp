@@ -11,6 +11,7 @@
 //                                         hands downloads to the running app (started hidden when none runs),
 //                                         the REST API (api/port, api/token) only as a fallback
 #include "AppController.h"
+#include "BuildInfo.h"
 #include "ImEnv.h"
 #include "DemoTaskManager.h"
 #include "NativeBridge.h"
@@ -154,7 +155,7 @@ int main(int argc, char *argv[])
     for (const auto &[name, value] : ime.set)
         if (name == "QT_QPA_PLATFORM")
             qunsetenv(name.constData());
-    QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setApplicationVersion(QStringLiteral(HXIDM_VERSION_FULL));   // cmake/HxidmVersion.cmake
     QGuiApplication::setDesktopFileName(QStringLiteral("hx-idm"));   // Wayland maps the window to hx-idm.desktop's icon
     QIcon appIcon;
     for (int size : {16, 22, 24, 32, 48, 64, 128, 256, 512})
@@ -195,6 +196,8 @@ int main(int argc, char *argv[])
 
     AppWiringOptions opts;
     opts.demo = cli.isSet(demoOpt);
+    if (opts.demo && shooting)   // the night queue's schedule is on in the shots (its 02:00 wait is the story)
+        settings->setValue(QStringLiteral("queue/scheduleOn"), true);
     opts.dataDir = scratchRun ? scratch.filePath(QStringLiteral("data"))
                             : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     auto runtime = AppRuntime::create(opts, settings.get());
@@ -205,6 +208,9 @@ int main(int argc, char *argv[])
         controller.pluginList().setPlugins(host.plugins);
         controller.pluginList().onEnabledChanged = host.setEnabled;
         controller.pluginList().onConfigured = host.configure;
+        controller.pluginList().onReload = host.reload;
+        for (auto it = host.details.cbegin(); it != host.details.cend(); ++it)
+            controller.pluginList().setDetails(it.key(), it.value());
     };
     syncPlugins();
     QObject::connect(runtime.get(), &AppRuntime::pluginsChanged, &controller, syncPlugins, Qt::QueuedConnection);
@@ -214,6 +220,7 @@ int main(int argc, char *argv[])
 
     if (auto *demo = qobject_cast<DemoTaskManager *>(&runtime->tasks()); demo && shooting) {
         demo->setRunning(false);           // a still world: every shot shows the same numbers
+        demo->setClock([] { return QDateTime(QDate::currentDate(), QTime(20, 30)); });   // an evening
         controller.setSampling(false);
         for (int i = 0; i < AppController::kHistory; ++i) {
             demo->advance(1.0);

@@ -11,6 +11,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <functional>
@@ -45,6 +46,11 @@ public:
 
     static constexpr int kChangedIntervalMs = 1000;   // at most one Changed per second for speed-only updates
     static constexpr int kCompletionTtlMs = 8000;
+    // The app answers previewed selections within one event-loop turn, so a task only gets the select card
+    // after waiting this long; a task whose files were picked in the new-download dialog waits the longer one.
+    static constexpr int kSelectGraceMs = 2000;
+    static constexpr int kPreselectedGraceMs = 15000;
+    void setSelectGrace(int ms, int preselectedMs) { m_selectGraceMs = ms; m_preselectedGraceMs = preselectedMs; }
 
 signals:
     void changed();                // mirrored as the D-Bus signal Changed()
@@ -66,12 +72,20 @@ private:
     void scheduleSpeedUpdate();
     bool anyTransferring() const;
     void pushCompletion(const TaskSnapshot &task);
+    // Selecting tasks still within their grace; nextDue gets the ms until the first of them is due
+    QSet<TaskId> quietSelecting(const QList<TaskSnapshot> &tasks, qint64 *nextDue) const;
+    void trackSelecting(const TaskSnapshot &task);
 
     TaskManager &m_tasks;
     QHash<TaskId, TaskState> m_states;
     QJsonArray m_lastCards;
     QElapsedTimer m_sinceChanged;
     QTimer m_speedTimer;           // single-shot, armed only while transfers report speed
+    QTimer m_selectTimer;          // single-shot, armed only while a selection is within its grace
+    QElapsedTimer m_clock;
+    QHash<TaskId, qint64> m_selectingSince;   // m_clock ms when the task entered Selecting
+    int m_selectGraceMs = kSelectGraceMs;
+    int m_preselectedGraceMs = kPreselectedGraceMs;
     qint64 m_updatedAt = 0;
     QHash<QString, Pushed> m_pushed;   // island card id -> completed output
     std::function<void(const QUrl &)> m_open;

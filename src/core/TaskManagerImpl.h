@@ -5,6 +5,7 @@
 
 #include "Cron.h"
 #include "RegistryImpl.h"
+#include "ResolvedItems.h"
 #include "Settings.h"
 #include "Store.h"
 #include "TaskStateMachine.h"
@@ -42,6 +43,11 @@ public:
     void setFileWanted(TaskId id, qint32 index, bool wanted) override;
     void moveToQueue(TaskId id, const QString &queue) override;
     void addMirror(TaskId id, const QString &url) override;
+    // Swap the source of a single-file task whose link went stale (403/410, signed link expired). Downloaded bytes
+    // stay: the engine keeps them when the new link serves the same file (size + ETag/Last-Modified), else it
+    // starts over. A Failed or Paused task goes back to its queue; a running one is paused first. Multi-file and
+    // BitTorrent tasks, finished ones and non-http(s)/ftp links are refused (false). AppController finds it by name.
+    Q_INVOKABLE bool relink(qulonglong id, const QString &url);
 
     QList<TaskSnapshot> tasks() const override;
     std::optional<TaskSnapshot> task(TaskId id) const override;
@@ -69,7 +75,8 @@ private:
     struct Task {
         TaskRecord rec;
         std::unique_ptr<Job, JobDeleter> job;
-        QList<ResolvedItem> items;           // resolver results awaiting resolveSelection
+        QList<ResolvedItem> items;           // resolver results of a multi-item task, until its job exists
+        QList<ItemPlan> plans;               // those items placed and accelerated, for the MultiJob
         std::optional<QDateTime> retryAt;
         quint64 generation = 0;              // bumps invalidate in-flight pipeline continuations
         bool dirty = false;
@@ -103,7 +110,10 @@ private:
     void activate(Task &t);
     void runStage(TaskId id, quint64 generation);
     void runResolvers(TaskId id, quint64 generation, QList<Resolver *> resolvers, qsizetype index, QString lastError);
-    void runAccelerators(TaskId id, quint64 generation, QList<Accelerator *> accs, qsizetype index);
+    void accelerate(TaskId id, quint64 generation, TaskSpec spec, QList<Accelerator *> accs, qsizetype index,
+                    std::function<void(Task &, const TaskSpec &)> done);
+    void runAccelerators(TaskId id, quint64 generation);
+    void runItemAccelerators(TaskId id, quint64 generation, qsizetype index);
     void applyItem(Task &t, const ResolvedItem &item);
     void startJob(Task &t);
     void connectJob(TaskId id, Job *job);

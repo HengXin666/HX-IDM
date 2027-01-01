@@ -2,12 +2,15 @@
 
 #include "taskjson.h"
 
+#include <hxidm/version.h>
+
 #include <QFile>
+#include <QJsonDocument>
 
 namespace hxidm::api {
 
 namespace {
-const QString kVersion = QStringLiteral("0.1.0");
+const QString kVersion = QStringLiteral(HXIDM_VERSION_FULL);   // cmake/HxidmVersion.cmake
 
 bool isWrite(const QByteArray &m) { return m == "PUT" || m == "POST"; }
 
@@ -31,7 +34,14 @@ HttpReply badJson() { return HttpReply::error(400, "bad_request", "body must be 
 QByteArray openApiDocument()
 {
     QFile f(QStringLiteral(":/hxidm/api/openapi.json"));
-    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("{}");
+    if (!f.open(QIODevice::ReadOnly))
+        return QByteArray("{}");
+    // info.version is this build's, not whatever the file says
+    QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
+    QJsonObject info = doc.value(QStringLiteral("info")).toObject();
+    info.insert(QStringLiteral("version"), kVersion);
+    doc.insert(QStringLiteral("info"), info);
+    return QJsonDocument(doc).toJson(QJsonDocument::Compact);
 }
 
 HttpReply RestApi::fromOutcome(const Outcome &o, int okStatus)
