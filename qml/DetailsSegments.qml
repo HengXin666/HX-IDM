@@ -66,12 +66,15 @@ Flickable {
             gridRows: 8
         }
 
-        // multi-file: a block per file with segments, one line for the rest
+        // multi-file: a block per file with segments, one line for the rest. The model is a count, not the rows:
+        // rows is a new array on every progress update (4x a second), and an array model would destroy and
+        // rebuild every block, map and table row each time (#28: RSS grew for as long as the pane was open)
         Repeater {
-            model: view.perFile ? view.rows : []
+            model: view.perFile ? view.rows.length : 0
             delegate: ColumnLayout {
                 id: fileItem
-                required property var modelData
+                required property int index
+                readonly property var modelData: view.rows[index] || ({})
                 readonly property bool block: modelData.kind === "active"
                 Layout.fillWidth: true
                 spacing: Theme.space2
