@@ -95,6 +95,8 @@ private slots:
         QVERIFY2(r.ok, qPrintable(r.error));
         QVERIFY2(r.peakConnections >= 8, qPrintable(QStringLiteral("peak %1 TCP connections for 8 segments")
                                                           .arg(r.peakConnections)));
+        // the probe plus one per segment: no reconnect or re-probe per segment
+        QVERIFY2(r.accepted <= 10, qPrintable(QStringLiteral("%1 TCP connections opened").arg(r.accepted)));
     }
 
     void segmentsAddedLaterGetTheirOwnTcpConnection()
