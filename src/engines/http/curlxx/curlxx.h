@@ -321,8 +321,9 @@ private:
 // single HTTP/2 connection; a CDN that limits each connection then gives N segments the speed of one, and a split
 // truncates a stream whose in-flight bytes are lost on the shared connection.
 struct SegmentPolicy {
+    static constexpr long kBufferSize = 256 * 1024;   // fewer write callbacks per file write (bench §4: −2..8 % CPU)
     static Result<Multi> multi();                      // Multi with Pipelining::Nothing
-    static void apply(Easy &e, std::string_view url);  // HTTP/1.1 for http(s)
+    static void apply(Easy &e, std::string_view url);  // HTTP/1.1 for http(s), kBufferSize
 };
 
 bool isHttpUrl(std::string_view url);

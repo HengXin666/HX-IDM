@@ -3,6 +3,11 @@
 
 #include <hxidm/services.h>
 
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <unistd.h>
+#endif
+
 namespace hxidm::http {
 
 namespace {
@@ -101,11 +106,28 @@ bool Downloader::checkResponse(Transfer &t)
     return t.outcome == Outcome::None;
 }
 
+// One positioned write: pwrite(2) instead of seek + write (one syscall, bench §4: 4-6 % CPU of file writes).
 bool Downloader::writeAt(qint64 pos, const std::byte *data, qint64 n)
 {
+#ifdef Q_OS_UNIX
+    const int fd = file_.handle();
+    while (n > 0) {
+        const ssize_t w = ::pwrite(fd, data, size_t(n), off_t(pos));
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return false;
+        data += w;
+        pos += w;
+        n -= w;
+    }
+    return true;
+#else
     return file_.seek(pos) && file_.write(reinterpret_cast<const char *>(data), n) == n;
+#endif
 }
 
+// Hot path: no lock, no allocation, no progress callback. Progress is read from the rows by tick() 4x a second.
 cx::Flow Downloader::onBody(Transfer &t, std::span<const std::byte> data)
 {
     const qint64 bytes = qint64(data.size());

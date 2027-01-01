@@ -472,6 +472,7 @@ void SegmentPolicy::apply(Easy &e, std::string_view url)
 {
     if (isHttpUrl(url))
         e.httpVersion(HttpVersion::Http1_1);
+    e.bufferSize(kBufferSize);
 }
 
 } // namespace hxidm::http::curlxx
