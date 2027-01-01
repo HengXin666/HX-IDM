@@ -13,7 +13,9 @@ FocusScope {
     required property var model
     readonly property var taskId: model.id
     readonly property string taskState: model.state || ""
-    readonly property int files: Fmt.fileCount(model.fileCount, model.files)
+    // list roles converted once per change, shared by the helpers below (Fmt.plainList)
+    readonly property var fileList: Fmt.plainList(model.files)
+    readonly property int files: Fmt.fileCount(model.fileCount, fileList)
     readonly property var badge: Fmt.rowBadge(taskState, model.stateLabel)
     readonly property var acts: Fmt.rowActions(taskState, model.error, model.engine)
     readonly property bool hasBar: Fmt.rowHasBar(taskState, model.total, model.done, model.engine, model.totalExact)
@@ -25,7 +27,7 @@ FocusScope {
         seeds: model.seeds,
         downSpeed: model.downSpeed,
         fileCount: model.fileCount,
-        files: model.files,
+        files: fileList,
         waitReason: model.waitReason,
         stage: model.stage,
         finishedAt: model.finishedAt,
@@ -36,7 +38,7 @@ FocusScope {
         total: model.total,
         done: model.done,
         fileCount: model.fileCount,
-        files: model.files,
+        files: fileList,
         engine: model.engine,
         totalExact: model.totalExact
     }, HxUtil.formatBytes)
@@ -45,12 +47,12 @@ FocusScope {
     readonly property var mapSegments: hasBar && model.done > 0 ? Fmt.rowMapSegments({
         total: model.total,
         engine: model.engine,
-        segments: model.segments,
-        files: model.files,
+        segments: Fmt.plainList(model.segments),
+        files: fileList,
         fileCount: model.fileCount
     }) : null
     readonly property bool bySegments: mapSegments !== null
-    readonly property var fileBounds: bySegments ? Fmt.fileBounds({ files: model.files, fileCount: model.fileCount }) : []
+    readonly property var fileBounds: bySegments ? Fmt.fileBounds({ files: fileList, fileCount: model.fileCount }) : []
     property bool compact: false
     readonly property string speedText: {
         const parts = []

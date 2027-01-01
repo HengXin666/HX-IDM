@@ -17,6 +17,18 @@ function segDone(s) {
 
 function liveCount(segments) { return (segments || []).filter(live).length }
 
+// segments grouped by `file` in one pass, order kept: per-file work is O(files + segments) (#26)
+function groupByFile(segments) {
+    const out = {}
+    const n = segments ? segments.length : 0
+    for (let i = 0; i < n; ++i) {
+        const s = segments[i]
+        if (out[s.file] === undefined) out[s.file] = [s]
+        else out[s.file].push(s)
+    }
+    return out
+}
+
 // Per-file rows for a multi-file task: each file with its own segments and a kind:
 //   active   it has segments (a block with map and table)
 //   done     every byte is on disk (one line, 100%)
@@ -24,8 +36,9 @@ function liveCount(segments) { return (segments || []).filter(live).length }
 //   waiting  nothing yet
 //   skipped  unticked in the files tab
 function fileRows(files, segments) {
+    const byFile = groupByFile(segments)
     return (files || []).map((f, row) => {
-        const own = (f.segments || []).length ? f.segments : (segments || []).filter(s => s.file === row)
+        const own = (f.segments || []).length ? f.segments : (byFile[row] || [])
         const size = Math.max(0, f.size || 0)
         const done = Math.max(0, f.done || 0)
         const kind = f.wanted === false ? "skipped"
@@ -50,9 +63,10 @@ function taskMap(t) {
     if (files.length <= 1 || segs.length === 0) return { segments: segs, total: t.total > 0 ? t.total : 0 }
     if (files.some(f => !(f.size > 0))) return { segments: [], total: 0 }
     const out = []
+    const byFile = groupByFile(segs)
     let base = 0
     files.forEach((f, row) => {
-        const own = segs.filter(s => s.file === row)
+        const own = byFile[row] || []
         if (own.length)
             own.forEach(s => out.push(Object.assign({}, s, { begin: base + s.begin, end: s.end >= 0 ? base + s.end : s.end })))
         else if ((f.done || 0) >= f.size)

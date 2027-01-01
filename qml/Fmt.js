@@ -138,6 +138,31 @@ function cellMapMode(t) {
     return ""
 }
 
+// A model list role as a plain JS array, reading each element once. QML reads the whole role again on every
+// element access of the model's value (files[i]) and makes a new JS object per read, so a row converts its
+// list roles once per change and hands the array to every helper below (#26).
+function plainList(list) {
+    const n = list ? list.length : 0
+    const out = new Array(n)
+    for (let i = 0; i < n; ++i) out[i] = list[i]
+    return out
+}
+
+// Segments grouped by their file row in one pass (order kept), so per-file work is O(files + segments),
+// not files × segments. keep(s): which segments count.
+function segmentsByFile(segs, keep) {
+    const out = {}
+    const n = segs ? segs.length : 0
+    for (let i = 0; i < n; ++i) {
+        const s = segs[i]
+        if (keep && !keep(s)) continue
+        const k = s.file
+        if (out[k] === undefined) out[k] = [s]
+        else out[k].push(s)
+    }
+    return out
+}
+
 // The row's byte map as segments over the task's bytes, or null when only a plain bar is true.
 // Single file: the HTTP ranges as they are. Multi-file: the wanted files laid end to end in their order (the
 // engine's task offsets): a file's ranges at taskBegin / taskEnd, a finished file as one done range, an untouched
@@ -149,12 +174,13 @@ function rowMapSegments(t) {
     if (fileCount(t.fileCount, files) === 0)
         return segs.length > 0 ? segs : null
     const out = []
+    const byFile = segmentsByFile(segs, s => s.taskBegin >= 0)
     let at = 0
     for (let i = 0; i < files.length; ++i) {
         const f = files[i]
         if (f.wanted === false) continue
         if (!(f.size >= 0)) return null
-        const mine = segs.filter(s => s.file === i && s.taskBegin >= 0)
+        const mine = byFile[i] || []
         if (mine.length > 0)
             for (const s of mine)
                 out.push({ begin: s.taskBegin, end: s.taskEnd >= 0 ? s.taskEnd : at + f.size, done: s.done || 0, state: s.state })
