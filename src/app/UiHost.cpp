@@ -60,6 +60,28 @@ void UiHost::showOrCreateWindow()
     window_->requestActivate();
 }
 
+void UiHost::toggleWindow()
+{
+    if (window_ && window_->isVisible() && window_->visibility() != QWindow::Minimized && window_->isActive())
+        sendToBackground();
+    else
+        showOrCreateWindow();
+}
+
+void UiHost::openNewDownload(const QString &text)
+{
+    showOrCreateWindow();
+    if (window_)
+        QMetaObject::invokeMethod(window_, "newDownload", Q_ARG(QVariant, text));
+}
+
+void UiHost::openView(const QString &view)
+{
+    showOrCreateWindow();
+    if (window_)
+        QMetaObject::invokeMethod(window_, "showView", Q_ARG(QVariant, view));
+}
+
 void UiHost::sendToBackground()
 {
     if (!engine_ || options_.shooting)

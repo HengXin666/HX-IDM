@@ -50,7 +50,7 @@ when started hidden).
 - **http**: nothing to change for idle: the curl worker thread exists only while a job runs (its 50 ms poll is
   the transfer loop's tick and stays).
 - **app**: the 1 Hz speed sampler runs only while a task moves data and someone shows speed (the window, or the
-  tray glyph). Closing the window (关闭窗口时最小化到托盘 on, and a tray or `--start-hidden`) destroys the
+  tray: its tooltip speed and progress ring; the icon itself is re-set only when its state or progress eighth changes). Closing the window (关闭窗口时最小化到托盘 on, and a tray or `--start-hidden`) destroys the
   `QQmlApplicationEngine` and every QML object (then `malloc_trim`), so QML animations and bindings are gone, not
   paused; AppRuntime, AppController and the tray stay. `UiHost::showOrCreateWindow()` rebuilds it: tray 显示,
   `hxidm` / `hxidm --show` from a second launch (QLocalServer per user + data dir; urls are added, `--hide`
