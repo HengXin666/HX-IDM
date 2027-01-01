@@ -59,6 +59,10 @@ void Downloader::startTransfer(int index)
     cx::Easy &e = t->easy;
     applyCommon(e, url, opts_, buildHeaders(opts_, extra));
     cx::SegmentPolicy::apply(e, std::string_view(url.constData(), size_t(url.size())));
+    // Under a speed limit onBody takes one chunk on credit before the socket pauses: libcurl's own 16 KiB buffer
+    // keeps that overshoot to 16 KiB a connection (a limit set later applies to connections opened after it)
+    if (Bandwidth *bw = ctx_.bandwidth; bw && (bw->globalLimit().first > 0 || bw->taskLimit(ctx_.id) > 0))
+        e.bufferSize(16 * 1024);
     e.user(raw)
         .onWrite([raw](std::span<const std::byte> data) { return raw->owner->onBody(*raw, data); })
         .onHeader([raw](std::string_view line) { return onHeaderLine(*raw, line); });
@@ -136,15 +140,17 @@ cx::Flow Downloader::onBody(Transfer &t, std::span<const std::byte> data)
         if (t.http && !checkResponse(t))
             return cx::Flow::Abort;
     }
+    // A speed limit never refuses a chunk (libcurl would keep it, and one more buffer per refused resume, #28):
+    // the chunk is taken on credit and the socket is paused at once, so the debt is at most this chunk; the
+    // loop resumes the transfer once the bucket has paid for it
     if (Bandwidth *bw = ctx_.bandwidth) {
         if (t.credit < bytes)
             t.credit += bw->acquire(ctx_.id, bytes - t.credit);
-        if (t.credit < bytes) {
+        t.credit -= bytes;
+        if (t.credit < 0 && !t.paused && t.easy.pauseReceive()) {
             t.paused = true;
             t.resumeAt = Clock::now() + std::max(bw->retryAfter(ctx_.id), std::chrono::milliseconds(10));
-            return cx::Flow::Pause;
         }
-        t.credit -= bytes;
     }
     Row &row = rows_[t.row];
     const qint64 take = row.seg.end < 0 ? bytes : std::min(bytes, row.remaining());
@@ -163,13 +169,25 @@ cx::Flow Downloader::onBody(Transfer &t, std::span<const std::byte> data)
     return cx::Flow::Continue;
 }
 
-void Downloader::resumePaused(Clock::time_point now)
+// A transfer in debt reads nothing until the bucket has paid the debt, then resumes
+void Downloader::throttle(Clock::time_point now)
 {
+    Bandwidth *bw = ctx_.bandwidth;
+    if (!bw)
+        return;
     for (size_t i = 0; i < transfers_.size(); ++i) {
         Transfer *t = transfers_[i].get();
-        if (t->paused && t->resumeAt <= now) {
-            t->paused = false;
-            (void)t->easy.resume();   // may call onBody and pause again
+        if (t->credit < 0 && (!t->paused || t->resumeAt <= now))
+            t->credit += bw->acquire(ctx_.id, -t->credit);
+        if (t->credit >= 0) {
+            if (t->paused) {
+                t->paused = false;
+                (void)t->easy.resume();   // may call onBody at once
+            }
+        } else if (!t->paused || t->resumeAt <= now) {
+            t->resumeAt = now + std::max(bw->retryAfter(ctx_.id), std::chrono::milliseconds(10));
+            if (!t->paused)
+                t->paused = t->easy.pauseReceive().has_value();
         }
     }
 }

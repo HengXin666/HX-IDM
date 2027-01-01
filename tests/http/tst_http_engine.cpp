@@ -82,6 +82,19 @@ std::unique_ptr<Run> launch(const TaskSpec &spec, QByteArray resume = {}, Bandwi
     return run;
 }
 
+// Resident memory of this process (the server and its body included), MiB
+double rssMiB()
+{
+    QFile f(QStringLiteral("/proc/self/status"));
+    if (!f.open(QIODevice::ReadOnly))
+        return -1;
+    for (const QByteArray &line : f.readAll().split('\n')) {
+        if (line.startsWith("VmRSS:"))
+            return line.mid(6).trimmed().split(' ').value(0).toDouble() / 1024;
+    }
+    return -1;
+}
+
 bool waitEnd(Run &r, int ms = 20000)
 {
     return QTest::qWaitFor([&] { return r.done || r.error.has_value(); }, ms) && r.done;
@@ -355,6 +368,48 @@ private slots:
         QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
         const qint64 ms = clock.elapsed();
         QVERIFY2(ms > 2300 && ms < 8000, qPrintable(QString::number(ms)));   // ideal 3 s
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+    }
+
+    // 16 connections under a 1 MiB/s limit (#28): memory stays flat, the limit holds within 10 %, and the job
+    // runs on at full speed once the limit is lifted. Before #28 a refused chunk stayed inside libcurl, with one
+    // more receive buffer for every resume that was refused again: RSS grew for as long as the limit held.
+    void bandwidthLimitKeepsMemoryFlat()
+    {
+        if (rssMiB() < 0)
+            QSKIP("no /proc/self/status");
+        constexpr qint64 rate = 1024 * 1024;
+        RangeServer server(randomBytes(64 * 1024 * 1024, 12));
+        QTemporaryDir dir;
+        TestBucket bucket(rate);
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 16}, {QStringLiteral("sha256"), sha256(server.body)}};
+        const double rss0 = rssMiB();   // the server and its body are in already
+        double peak = rss0;
+        auto run = launch(spec, {}, &bucket);
+        QVERIFY(QTest::qWaitFor([&] {
+            peak = std::max(peak, rssMiB());
+            return run->job->progress().connections >= 16;
+        }, 10000));
+        QTest::qWait(2000);
+        peak = std::max(peak, rssMiB());
+        const qint64 done0 = run->job->progress().done;   // the rate is measured once every connection runs
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 12000 && !run->done && !run->error) {
+            QTest::qWait(250);
+            peak = std::max(peak, rssMiB());
+        }
+        QVERIFY2(!run->error, run->error ? qPrintable(run->error->message) : "");
+        const qint64 got = run->job->progress().done - done0;
+        const double ratio = double(got) * 1000 / double(clock.elapsed()) / double(rate);
+        qInfo("16 connections at 1 MiB/s, %lld ms measured: %.2f of the limit; RSS %.1f -> peak %.1f MiB (+%.1f)",
+              clock.elapsed(), ratio, rss0, peak, peak - rss0);
+        QVERIFY2(peak - rss0 < 32, qPrintable(QStringLiteral("RSS grew %1 MiB").arg(peak - rss0)));
+        QVERIFY2(ratio > 0.9 && ratio < 1.1, qPrintable(QString::number(ratio)));
+
+        bucket.setGlobalLimit(1024LL * 1024 * 1024, 0);   // lifted: every paused connection resumes
+        QVERIFY2(waitEnd(*run, 30000), run->error ? qPrintable(run->error->message) : "timeout");
         QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
     }
 
