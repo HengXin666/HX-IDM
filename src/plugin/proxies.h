@@ -47,14 +47,18 @@ private:
 
 class ResolverProxy final : public Resolver, public ProxyTarget<Resolver> {
 public:
-    ResolverProxy(QString id, QString name) : m_id(std::move(id)), m_name(std::move(name)) {}
+    ResolverProxy(QString id, QString name, int priority)
+        : m_id(std::move(id)), m_name(std::move(name)), m_priority(priority) {}
     QString id() const override { return m_id; }
     QString name() const override { return m_name; }
+    int priority() const override { return m_priority; }
+    void setPriority(int p) { m_priority = p; }
     bool matches(const QUrl &url) const override;
     QFuture<ResolveResult> resolve(const QUrl &url, const QHash<QString, QString> &headers) override;
 
 private:
     QString m_id, m_name;
+    std::atomic<int> m_priority;
 };
 
 class AcceleratorProxy final : public Accelerator, public ProxyTarget<Accelerator> {

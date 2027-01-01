@@ -34,7 +34,7 @@ public:
     virtual void addAccelerator(Accelerator *a) = 0;
     virtual void addHook(Hook *h) = 0;
     virtual Engine *engineFor(const TaskSpec &spec) const = 0;  // highest score, or spec.engine
-    virtual QList<Resolver *> resolversFor(const QUrl &url) const = 0;
+    virtual QList<Resolver *> resolversFor(const QUrl &url) const = 0;   // by Resolver::priority(), ties in add order
     virtual QList<Accelerator *> acceleratorsFor(const TaskSpec &spec) const = 0;
     virtual QList<Hook *> hooks() const = 0;
     virtual QList<Engine *> engines() const = 0;

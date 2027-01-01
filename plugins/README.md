@@ -7,7 +7,7 @@
 | 脚本插件 | 一个目录: `manifest.json` + `main.js`, 跑在 QJSEngine 里 | 站点解析, 网盘直链, 镜像规则, 大部分扩展 |
 | C++ 插件 | Qt 插件动态库 (`.so` / `.dll` / `.dylib`), 实现 `hxidm::Plugin` | 新协议引擎, 要用原生库或高性能的场景 |
 
-搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.1` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
+搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.2` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
 
 插件可在运行时启用 / 禁用 / 重新加载 / 修改设置 (设置页由 `settings` schema 自动生成, 持久化在数据库里). 插件出错 (语法错误, 抛异常, 超时, 死循环) 只会让这次调用失败, 不会拖垮程序.
 
@@ -52,7 +52,7 @@
 | `name` `version` `description` | 否 | 显示在插件页 |
 | `kind` | 是 | 字符串或数组: `resolver` / `accelerator` / `hook`. 声明了就必须导出对应函数 |
 | `matches` | 否 | url 正则数组 (QRegularExpression / PCRE 语法). resolver 用它判断是否接管一个 url, accelerator 用它判断是否处理 `spec.source`. 空 = 全部匹配. 只看 url, 不发请求, 要写得精确 |
-| `priority` | 否 | accelerator 的执行顺序, 大的先执行 |
+| `priority` | 否 | 大的先执行. resolver: 多个匹配时按它排队, 第一个给出结果的生效 (同值按加载顺序); 兜底的通用嗅探是 -100, 站点插件留 0 或更高. accelerator: 执行顺序 |
 | `main` | 否 | 入口脚本, 默认 `main.js`, 必须在插件目录内 |
 | `settings` | 否 | JSON-schema 风格, `properties.*.default` 会作为默认值合并进 `hx.settings`; `secret: true` 的字段设置页按密码显示 |
 

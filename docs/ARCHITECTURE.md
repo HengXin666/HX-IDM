@@ -71,7 +71,8 @@ from them exactly and still charges moved bytes to the buckets so http and bt sh
 - C++: Qt plugin implementing `hxidm::Plugin` (`HxIdmPlugin_iid`), loaded by `PluginHost` from `<AppData>/plugins` and `<app>/plugins`.
 - Script: folder `manifest.json` + `main.js` (QJSEngine, sandboxed `fetch`, `cookies`, `log`, `settings`) exposing
   `resolve(url, headers)` and/or `accelerate(spec)`. Wrapped as `Resolver` / `Accelerator`.
-- Pipeline on `TaskManager::add`: resolvers matching the url → one item: it becomes the task's source (its title is
+- Pipeline on `TaskManager::add`: resolvers matching the url, by `Resolver::priority()` (higher first, ties in
+  registration order; the first that returns items wins, so a catch-all sniffer sits at -100) → one item: it becomes the task's source (its title is
   the file name) → accelerators by priority → engine; several items: one task, engine `multi` (`MultiJob`), all
   items or `options.wantedFiles`, no prompt unless `autoSelect = false`. A resolver puts a folder in `title`
   (`share/a.mp4`) only for several items.
@@ -108,7 +109,7 @@ parse server: opt-in, labelled, never probed in the background). Health is `Upst
   (docs/perf-resident.md).
 - UI: `app.upstreams` (UpstreamListModel) → 插件 page / 设置 › 插件 card 解析插件 · 直链上游; the new-task dialog
   shows a status dot for the plugin that takes the pasted link.
-- Plugin IID is `org.hx.idm.Plugin/1.1` since the vtable grew.
+- Plugin IID is `org.hx.idm.Plugin/1.2` since the vtable grew (1.2: `Resolver::priority()`, #28).
 
 ## 5. Core (src/core, owner W3)
 

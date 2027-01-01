@@ -215,7 +215,7 @@ void PluginHost::attach(Entry &e)
     const QString id = e.record.info.id;
     Plugin &p = *e.instance;
     attachAll(m_resolvers, id, p.resolvers(), e.gate,
-              [](Resolver *r) { return std::make_unique<ResolverProxy>(r->id(), r->name()); },
+              [](Resolver *r) { return std::make_unique<ResolverProxy>(r->id(), r->name(), r->priority()); },
               [this](Resolver *r) { m_registry.addResolver(r); });
     attachAll(m_accelerators, id, p.accelerators(), e.gate,
               [](Accelerator *a) { return std::make_unique<AcceleratorProxy>(a->id(), a->priority()); },
@@ -225,6 +225,8 @@ void PluginHost::attach(Entry &e)
     attachAll(m_engines, id, p.engines(), e.gate,
               [](Engine *g) { return std::make_unique<EngineProxy>(g->id(), g->schemes()); },
               [this](Engine *g) { m_registry.addEngine(g); });
+    for (Resolver *r : p.resolvers())   // a reload may change the manifest's priority
+        m_resolvers[id + QLatin1Char('/') + r->id()]->setPriority(r->priority());
     for (Accelerator *a : p.accelerators())
         m_accelerators[id + QLatin1Char('/') + a->id()]->setPriority(a->priority());
 }

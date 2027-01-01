@@ -1,6 +1,7 @@
 #include "RegistryImpl.h"
 
 #include <algorithm>
+#include <functional>
 
 namespace hxidm::core {
 
@@ -48,6 +49,7 @@ QList<Resolver *> RegistryImpl::resolversFor(const QUrl &url) const
         if (r->matches(url))
             out.append(r);
     }
+    std::ranges::stable_sort(out, std::greater<>{}, [](Resolver *r) { return r->priority(); });
     return out;
 }
 
