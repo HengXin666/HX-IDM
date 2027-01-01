@@ -112,7 +112,14 @@ public:
 
     void init()
     {
+        // Qt 6.8's incremental GC frees values held by suspended generators (#18): collect in one go.
+        // The engine reads this once, when it is built.
+        const bool gcEnv = !qEnvironmentVariableIsSet("QV4_GC_TIMELIMIT");
+        if (gcEnv)
+            qputenv("QV4_GC_TIMELIMIT", "0");
         m_engine = new QJSEngine(this);
+        if (gcEnv)
+            qunsetenv("QV4_GC_TIMELIMIT");
         m_engine->installExtensions(QJSEngine::GarbageCollectionExtension);
         auto *bridge = new JsBridge(m_calls, m_log, m_timeoutMs, this);
         m_api = m_engine->evaluate(QLatin1String(kBootstrap)).call({m_engine->newQObject(bridge)});
