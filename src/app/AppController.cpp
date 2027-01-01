@@ -158,28 +158,36 @@ void AppController::onClipboard()
 QVariantList AppController::add(const QString &batch, const QString &dir, const QString &queue,
                                 const QVariantMap &options)
 {
+    // wantedByLine[i]: the files picked for line i in the preview (every file when left untouched), or null when
+    // the line was not previewed as multi-file; that task then asks for its files itself.
+    const QVariantList byLine = options.value(QStringLiteral("wantedByLine")).toList();
+    QVariantMap common = options;
+    common.remove(QStringLiteral("wantedByLine"));
     QVariantList ids;
-    for (const auto &line : parseBatch(batch)) {
+    const auto lines = parseBatch(batch);
+    for (int i = 0; i < lines.size(); ++i) {
+        const auto &line = lines.at(i);
+        QList<qint32> wanted;
+        if (i < byLine.size())
+            for (const auto &w : byLine.at(i).toList())
+                wanted.append(w.toInt());
         TaskSpec spec;
         spec.source = line.source;
         spec.fileName = line.outName;
         spec.saveDir = dir.isEmpty() ? settings_->value(QStringLiteral("download/dir")).toString() : dir;
         if (!queue.isEmpty())
             spec.queue = queue;
-        spec.options = options;
+        spec.options = common;
+        if (!wanted.isEmpty())
+            spec.options.insert(QStringLiteral("wantedIndices"), byLine.at(i).toList());
         if (!spec.options.contains(QStringLiteral("maxConnections")))
             spec.options.insert(QStringLiteral("maxConnections"), settings_->value(QStringLiteral("download/connections")));
-        const QVariantList wanted = options.value(QStringLiteral("wantedIndices")).toList();
         const TaskId id = tm_->add(spec);
         if (!id.valid())
             continue;
         ids.append(qulonglong(id.value));
-        if (!wanted.isEmpty()) {
-            QList<qint32> indices;
-            for (const auto &w : wanted)
-                indices.append(w.toInt());
-            pendingSelection_.insert(id.value, indices);
-        }
+        if (!wanted.isEmpty())
+            pendingSelection_.insert(id.value, wanted);
     }
     return ids;
 }

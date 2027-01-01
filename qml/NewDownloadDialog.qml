@@ -1,5 +1,7 @@
 // NewDownloadDialog: paste one or many links (one per line, `out=name` optional), pick the folder, queue and
-// connections, see what each line resolves to (name, size, torrent files), then add them all.
+// connections, see what each line resolves to (name, size, file count), then add them all. When exactly one line
+// resolves to several files (a torrent, a share link) its files can be picked; the pick goes to that line only, and
+// every other multi-file line goes in with all its files, so none of them stops to ask again.
 import QtQuick
 import QtQuick.Controls.Basic as B
 import QtQuick.Dialogs
@@ -19,8 +21,14 @@ Dialog {
     property bool resolving: false
     readonly property var connectionChoices: [1, 4, 8, 16, 32]
     readonly property int lineCount: editor.text.split("\n").filter(l => l.trim() !== "" && l.trim()[0] !== "#").length
-    readonly property var torrent: items.find(i => (i.files || []).length > 0)
+    readonly property int multiCount: items.filter(i => (i.files || []).length > 0).length
+    // The line whose files can be picked: the only multi-file line, else none (-1).
+    readonly property int pickLine: multiCount === 1 ? items.findIndex(i => (i.files || []).length > 0) : -1
+    readonly property var torrent: pickLine >= 0 ? items[pickLine] : null
+    readonly property bool filesOnly: items.length === 1 && !!torrent
+    readonly property real totalSize: items.reduce((s, i) => s + Math.max(0, i.size), 0)
     property var torrentFiles: []
+    property string previewedText: ""   // the text `items` answers for
     signal added(int count)
 
     function openWith(text) {
@@ -31,18 +39,24 @@ Dialog {
         queue.currentIndex = 0
         items = []
         torrentFiles = []
+        previewedText = ""
         open()
         editor.textArea.forceActiveFocus()
         if (text !== "") previewNow()
     }
     function previewNow() {
         resolving = true
+        previewedText = editor.text
         app.preview(editor.text)
     }
     function submit() {
         const options = { maxConnections: connectionChoices[connections.currentIndex] }
-        if (torrentFiles.length && torrentFiles.some(f => !f.wanted))
-            options.wantedIndices = torrentFiles.filter(f => f.wanted).map(f => f.index)
+        // Each line the preview showed as multi-file goes in with its own files (all of them unless picked here),
+        // so its task does not stop to ask again. A stale preview sends nothing and the tasks ask.
+        if (!resolving && previewedText === editor.text && items.length === lineCount)
+            options.wantedByLine = items.map((it, i) => i === pickLine
+                ? torrentFiles.filter(f => f.wanted).map(f => f.index)
+                : (it.files || []).length > 0 ? it.files.map(f => f.index) : null)
         const q = app.queues[queue.currentIndex]
         const ids = app.add(editor.text, dirField.text, q ? q.name : "", options)
         close()
@@ -54,8 +68,8 @@ Dialog {
         function onPreviewReady(result) {
             dlg.resolving = false
             dlg.items = result
-            const t = result.find(i => (i.files || []).length > 0)
-            dlg.torrentFiles = t ? t.files.map(f => Object.assign({}, f)) : []
+            const multi = result.filter(i => (i.files || []).length > 0)
+            dlg.torrentFiles = multi.length === 1 ? multi[0].files.map(f => Object.assign({}, f)) : []
         }
     }
     Timer { id: debounce; interval: 450; onTriggered: dlg.previewNow() }
@@ -119,7 +133,9 @@ Dialog {
                 Text {
                     Layout.fillWidth: true
                     text: dlg.resolving ? qsTr("正在解析 %1 个链接…").arg(dlg.lineCount)
-                                        : qsTr("预览 · %1 项").arg(dlg.items.length)
+                                        : dlg.totalSize > 0
+                                          ? qsTr("预览 · %1 项 · %2").arg(dlg.items.length).arg(Fmt.bytes(dlg.totalSize, HxUtil.formatBytes))
+                                          : qsTr("预览 · %1 项").arg(dlg.items.length)
                     color: Theme.mutedForeground
                     font.pixelSize: Theme.fontCaption
                     font.weight: Font.DemiBold
@@ -127,12 +143,17 @@ Dialog {
                 Spinner { visible: dlg.resolving; size: 14 }
             }
             Repeater {
-                model: dlg.torrent ? [] : dlg.items.slice(0, 5)
+                model: dlg.filesOnly ? [] : dlg.items.slice(0, 5)
                 RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: Theme.space2
-                    Icon { name: modelData.source.indexOf("magnet:") === 0 ? "magnet" : Fmt.fileIcon(modelData.name); size: 14; color: Theme.mutedForeground }
+                    readonly property int fileCount: (modelData.files || []).length
+                    Icon {
+                        name: modelData.source.indexOf("magnet:") === 0 ? "magnet" : fileCount > 0 ? "folder" : Fmt.fileIcon(modelData.name)
+                        size: 14
+                        color: Theme.mutedForeground
+                    }
                     Text {
                         Layout.fillWidth: true
                         text: modelData.name
@@ -141,7 +162,9 @@ Dialog {
                         elide: Text.ElideMiddle
                     }
                     Text {
-                        text: modelData.error || Fmt.bytes(modelData.size, HxUtil.formatBytes)
+                        text: modelData.error
+                              || (fileCount > 0 ? qsTr("%1 个文件 · %2").arg(fileCount).arg(Fmt.bytes(modelData.size, HxUtil.formatBytes))
+                                                : Fmt.bytes(modelData.size, HxUtil.formatBytes))
                         color: Theme.mutedForeground
                         font.pixelSize: Theme.fontSmall
                         font.features: { "tnum": 1 }
@@ -149,10 +172,19 @@ Dialog {
                 }
             }
             Text {
-                visible: !dlg.torrent && dlg.items.length > 5
+                visible: !dlg.filesOnly && dlg.items.length > 5
                 text: qsTr("另有 %1 项").arg(dlg.items.length - 5)
                 color: Theme.textFaint
                 font.pixelSize: Theme.fontCaption
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !!dlg.torrent && !dlg.filesOnly
+                text: qsTr("选择文件 · %1").arg(dlg.torrent ? dlg.torrent.name : "")
+                color: Theme.mutedForeground
+                font.pixelSize: Theme.fontCaption
+                font.weight: Font.DemiBold
+                elide: Text.ElideMiddle
             }
             FileSelectList {
                 Layout.fillWidth: true
