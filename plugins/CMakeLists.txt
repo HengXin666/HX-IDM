@@ -42,7 +42,7 @@ add_custom_command(OUTPUT ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py
 add_custom_target(hxidm_quark_unpack ALL DEPENDS ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py)
 add_dependencies(hxidm_quark hxidm_quark_unpack)
 
-set(HXIDM_JS_PLUGINS generic-media-sniffer mirror-list netdisk-template)
+set(HXIDM_JS_PLUGINS generic-media-sniffer mirror-list netdisk-template qq-flash-transfer)
 set(_copied)
 foreach(p ${HXIDM_JS_PLUGINS})
     foreach(f manifest.json main.js)
