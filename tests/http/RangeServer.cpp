@@ -91,16 +91,17 @@ void RangeServer::onConnection()
             requests.append(Request{begin, 0, status});
             const int idx = int(requests.size()) - 1;
             const qint64 rate = rateFor ? rateFor(begin) : 0;
+            const int tickMs = rate > 0 && burstMs > 0 ? burstMs : 20;
             auto offset = std::make_shared<qint64>(first);
             const qint64 stop = first + len;
             auto *timer = new QTimer(sock);
             QPointer<QTcpSocket> guard(sock);
-            connect(timer, &QTimer::timeout, sock, [this, guard, timer, offset, stop, rate, idx] {
+            connect(timer, &QTimer::timeout, sock, [this, guard, timer, offset, stop, rate, idx, tickMs] {
                 if (!guard || guard->state() != QAbstractSocket::ConnectedState)
                     return timer->stop();
-                if (guard->bytesToWrite() > 256 * 1024)
+                if (guard->bytesToWrite() > std::max<qint64>(256 * 1024, rate * tickMs / 1000))
                     return;
-                const qint64 chunk = std::min(stop - *offset, rate > 0 ? std::max<qint64>(1, rate / 50) : 256 * 1024);
+                const qint64 chunk = std::min(stop - *offset, rate > 0 ? std::max<qint64>(1, rate * tickMs / 1000) : 256 * 1024);
                 if (chunk > 0) {
                     guard->write(body.constData() + *offset, chunk);
                     *offset += chunk;
@@ -111,7 +112,7 @@ void RangeServer::onConnection()
                     guard->disconnectFromHost();
                 }
             });
-            timer->start(rate > 0 ? 20 : 0);
+            timer->start(rate > 0 ? tickMs : 0);
         });
     }
 }

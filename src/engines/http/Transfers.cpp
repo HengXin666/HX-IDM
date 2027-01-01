@@ -236,15 +236,19 @@ void Downloader::tick(Clock::time_point now)
 {
     const double dt = std::chrono::duration<double>(now - lastTick_).count();
     lastTick_ = now;
-    speed_ = 0;
+    qint64 sum = 0;
     for (auto &t : transfers_) {
         Row &row = rows_[t->row];
         const auto inst = qint64(double(t->window) / std::max(dt, 0.001));
         row.seg.speed = row.seg.speed == 0 ? inst : (row.seg.speed * 6 + inst * 4) / 10;
         row.lastSpeed = row.seg.speed;
         t->window = 0;
-        speed_ += row.seg.speed;
+        sum += row.seg.speed;
     }
+    // The task's speed is what reached the file over the last seconds; the per-segment EMA above only judges
+    // slow segments. A sum of 250 ms samples jumps whenever a connection stalls or a segment is split (#24).
+    window_.add(now, doneBytes(rows_));
+    speed_ = window_.ready() ? window_.bytesPerSecond() : sum;
     publish();
 }
 

@@ -24,6 +24,7 @@ public:
     int failStatus = 0;                                 // answer every request with this status when set
     QByteArray contentDisposition;
     std::function<qint64(qint64 begin)> rateFor;        // bytes/s for a request starting at begin; 0 = unlimited
+    int burstMs = 0;                                    // with rateFor: send a burst every burstMs, silence between
     QList<Request> requests;
 
     QString url(const QString &path = QStringLiteral("/file.bin")) const;

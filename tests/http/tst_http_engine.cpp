@@ -147,6 +147,33 @@ private slots:
         QVERIFY2(eight >= 4 * one, qPrintable(QStringLiteral("%1 vs %2").arg(one).arg(eight)));
     }
 
+    // A connection that delivers in bursts (1 s apart): the shown speed stays near the average, no 250 ms sample
+    // that falls to a fraction between bursts (#24, the 2 MB/s <-> 200 KB/s jumps).
+    void speedIsSmoothedOverAWindow()
+    {
+        RangeServer server(randomBytes(7 * 1024 * 1024, 23));
+        server.rateFor = [](qint64) { return 1024 * 1024; };
+        server.burstMs = 1000;
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 1}};
+        auto run = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return run->job->progress().done >= 2 * 1024 * 1024; }, 15000));
+        QList<qint64> seen;
+        while (!run->done && !run->error && run->job->progress().done < 6 * 1024 * 1024) {
+            QTest::qWait(50);
+            seen.append(run->job->progress().downSpeed);
+        }
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QVERIFY(seen.size() > 20);
+        QList<qint64> sorted = seen;
+        std::sort(sorted.begin(), sorted.end());
+        const qint64 median = sorted[sorted.size() / 2];
+        qInfo("speed samples: min %lld, median %lld, max %lld B/s", sorted.first(), median, sorted.last());
+        QVERIFY2(sorted.first() * 2 >= median, qPrintable(QStringLiteral("min %1 median %2").arg(sorted.first()).arg(median)));
+        QVERIFY2(median > 600 * 1024 && median < 1600 * 1024, qPrintable(QString::number(median)));
+    }
+
     void checksumMismatchFails()
     {
         RangeServer server(randomBytes(64 * 1024, 2));

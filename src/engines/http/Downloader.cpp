@@ -157,6 +157,7 @@ Downloader::LoopExit Downloader::loop()
             r.seg.done = 0;   // a single stream always restarts from byte 0
     }
     lastTick_ = Clock::now();
+    window_.clear();
     for (;;) {
         if (shared_.stop.load())
             return abortAll(), LoopExit::Stopped;
