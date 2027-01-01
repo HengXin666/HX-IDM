@@ -54,10 +54,10 @@ Headers in `include/hxidm/` are the contract. A module depends on headers, never
 
 | id | dir | owner | notes |
 |---|---|---|---|
-| `http` | src/engines/http | W1 | libcurl multi on a worker thread. Dynamic segmentation: start with N ranges, split the largest remaining range when a worker frees up, steal from slow segments (speed < 30% of median for 5 s), mirrors as extra sources, resume via saved segments, If-Range/ETag check, sha256/md5 verify, sparse preallocated file. FTP via the same libcurl path (`ftp://`). |
+| `http` | src/engines/http | W1 | libcurl multi on a worker thread, one HTTP/1.1 TCP connection per running segment (no h2 multiplexing: CDNs limit per connection). Dynamic segmentation: start with N ranges, split the largest remaining range when a worker frees up, steal from slow segments (speed < 30% of median for 5 s), mirrors as extra sources, resume via saved segments, If-Range/ETag check, sha256/md5 verify, sparse preallocated file. FTP via the same libcurl path (`ftp://`). |
 | `bt` | src/engines/bt | W2 | libtorrent-rasterbar 2.x. magnet + .torrent, DHT/PEX/LSD/UPnP/NAT-PMP, file selection (`selectionRequired`), seeding with ratio/time limits, BEP 19 web seeds via `mirrors`, piece map → `ProgressMap`, resume data → `saveState`. |
 | `hls` / `dash` | src/engines/media | W8 | m3u8 master/variant, AES-128 decrypt, fragment parallelism over the http engine's fetcher, variant selection, mux via ffmpeg if found (hook), DASH MPD basic. |
-| `multi` | src/core (`MultiJob`) | W3 | not registered: core's own job for a resolve with several items (a share). One task, one engine job per wanted file (`kParallel` at once), files laid out back to back in one progress/map; `setFileWanted` adds or drops a file live. |
+| `multi` | src/core (`MultiJob`) | W3 | not registered: core's own job for a resolve with several items (a share). One task, one engine job per wanted file (`parallelFiles`, default 3, at once; the next file starts while one is in its last 4 MiB), files laid out back to back in one progress/map; `setFileWanted` adds or drops a file live. Connection budget `maxConnections × parallelFiles` (or `taskConnections`) split evenly over the moving files, up to 32 each; task speed over a 3 s window. |
 
 `Registry::engineFor` picks `spec.engine` if set, else the highest `score()`. A plugin can outrank `http` for one site.
 

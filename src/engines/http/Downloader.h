@@ -4,6 +4,7 @@
 
 #include "Curl.h"
 #include "ResumeState.h"
+#include "SpeedWindow.h"
 
 #include <hxidm/engine.h>
 
@@ -17,7 +18,7 @@ namespace hxidm::http {
 
 struct Shared {
     std::atomic<bool> stop{false};
-    std::atomic<int> maxConnections{8};
+    std::atomic<int> maxConnections{16};
     std::mutex mutex;                 // guards everything below
     CURLM *multi = nullptr;           // for curl_multi_wakeup from the Job's thread
     TaskProgress progress;
@@ -109,6 +110,7 @@ private:
     int nextSource_ = 0;
     int nextWorker_ = 0;
     qint64 speed_ = 0;
+    SpeedWindow window_;   // task speed: bytes written over the last 3 s
     Clock::time_point lastTick_{};
 };
 

@@ -6,10 +6,12 @@
 #pragma once
 
 #include "ResolvedItems.h"
+#include "SpeedWindow.h"
 
 #include <hxidm/engine.h>
 #include <hxidm/plugin.h>
 
+#include <QTimer>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -20,7 +22,13 @@ class MultiJob final : public Job {
     Q_OBJECT
 public:
     using EngineFor = std::function<Engine *(const TaskSpec &)>;
-    static constexpr int kParallel = 3;   // files fetched at once; each file is segmented by its own engine
+    static constexpr int kParallel = 3;   // files fetched at once (option parallelFiles); each segmented by its engine
+    static constexpr int kMaxPartConnections = 32;   // the http engine's own cap
+    static constexpr qint64 kTailBytes = 4 * 1024 * 1024;
+    // Connection budget (#24): the task may use maxConnections x parallelFiles connections (option
+    // taskConnections overrides it), shared evenly by the files that are moving; when fewer files are left,
+    // each gets more. A file in its last kTailBytes (or last ~2 s) no longer counts as moving: the next file
+    // starts then, so its probe and TLS handshakes overlap the tail instead of leaving a gap.
 
     static bool isState(const QByteArray &blob);
     // plans: a fresh resolve (planItems, accelerated); otherwise ctx.resumeState must hold a saveState()
@@ -33,7 +41,7 @@ public:
     TaskProgress progress() const override;
     QList<FileEntry> files() const override;
     void setFileWanted(qint32 index, bool wanted) override;
-    void setMaxConnections(int n) override;   // the task's total; each running file gets n / kParallel
+    void setMaxConnections(int n) override;   // per file; the task budget is n x parallelFiles
     QByteArray saveState() const override;
 
 private:
@@ -50,6 +58,8 @@ private:
         TaskError error;
         QByteArray resume;
         TaskProgress last;     // last report of its job, kept while no job runs
+        bool tailing = false;  // its job is in its last bytes: the next file may start
+        int connections = 0;   // last setMaxConnections sent to its job
         std::unique_ptr<Job, JobDrop> job;
     };
 
@@ -63,12 +73,22 @@ private:
     void onPartRenamed(int index, const QString &name);
     void finishIfDone();
     TaskProgress partProgress(const Part &p) const;
-    int partConnections() const;
+    int budget() const;
+    int moving() const;            // running parts that are not tailing
+    int partConnections(int movingFiles) const;
+    void rebalance();
+    void onTick();
+    void stopTicking();
 
     JobContext m_ctx;
     EngineFor m_engineFor;
     std::vector<Part> m_parts;
     int m_maxConnections = 0;
+    int m_parallel = kParallel;
+    int m_taskConnections = 0;   // 0 = m_maxConnections * m_parallel
+    QTimer m_tick;
+    SpeedWindow m_speed;
+    qint64 m_windowSpeed = -1;   // -1 until the window has enough samples
     bool m_running = false;
     bool m_finished = false;
     bool m_pumping = false;

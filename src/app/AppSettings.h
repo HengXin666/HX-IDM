@@ -1,5 +1,5 @@
 // AppSettings: the app's persisted preferences (QSettings, organisation HX / application HX-IDM) with defaults.
-//   settings.value("download/connections") -> 8;  settings.setValue("appearance/theme", "light")
+//   settings.value("download/connections") -> 16;  settings.setValue("appearance/theme", "light")
 // Keys are listed in defaults(); an unknown key falls back to the caller's default.
 #pragma once
 

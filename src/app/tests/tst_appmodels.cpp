@@ -458,7 +458,7 @@ private slots:
         QCOMPARE(ids.size(), 2);
         QCOMPARE(tm.tasks().size(), before + 2);
         QCOMPARE(tm.task(TaskId{ids[1].toULongLong()})->spec.fileName, QStringLiteral("z.iso"));
-        QCOMPARE(tm.task(TaskId{ids[0].toULongLong()})->spec.options.value("maxConnections").toInt(), 8);
+        QCOMPARE(tm.task(TaskId{ids[0].toULongLong()})->spec.options.value("maxConnections").toInt(), 16);
 
         const QVariantList magnet = app.add(QStringLiteral("magnet:?xt=urn:btih:abc&dn=Pick"), dir.path(), {},
                                             {{QStringLiteral("wantedByLine"), QVariantList{QVariantList{0, 2}}}});

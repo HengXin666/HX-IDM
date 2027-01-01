@@ -123,6 +123,102 @@ private slots:
         QCOMPARE(quint8(p.map.levels[99]), quint8(255));
     }
 
+    // A server that limits each connection (Connection: close, one range per socket): N segments, N times the speed.
+    void throughputScalesWithConnections()
+    {
+        const auto rate = [](int connections, qint64 size, quint32 seed) {
+            RangeServer server(randomBytes(size, seed));
+            server.rateFor = [](qint64) { return 1024 * 1024; };
+            QTemporaryDir dir;
+            TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+            spec.options = {{QStringLiteral("maxConnections"), connections}};
+            QElapsedTimer clock;
+            clock.start();
+            auto run = launch(spec);
+            const bool ok = waitEnd(*run, 60000)
+                            && sha256(readFile(dir.filePath(QStringLiteral("file.bin")))) == sha256(server.body);
+            const double mib = ok ? double(size) / (1024 * 1024) / (clock.elapsed() / 1000.0) : 0;
+            qInfo("%d connections at 1 MiB/s each: %.2f MiB/s", connections, mib);
+            return mib;
+        };
+        const double one = rate(1, 2 * 1024 * 1024, 21);
+        const double eight = rate(8, 12 * 1024 * 1024, 22);
+        QVERIFY(one > 0 && eight > 0);
+        QVERIFY2(eight >= 4 * one, qPrintable(QStringLiteral("%1 vs %2").arg(one).arg(eight)));
+    }
+
+    // A connection that delivers in bursts (1 s apart): the shown speed stays near the average, no 250 ms sample
+    // that falls to a fraction between bursts (#24, the 2 MB/s <-> 200 KB/s jumps).
+    void speedIsSmoothedOverAWindow()
+    {
+        RangeServer server(randomBytes(7 * 1024 * 1024, 23));
+        server.rateFor = [](qint64) { return 1024 * 1024; };
+        server.burstMs = 1000;
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 1}};
+        auto run = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return run->job->progress().done >= 2 * 1024 * 1024; }, 15000));
+        QList<qint64> seen;
+        while (!run->done && !run->error && run->job->progress().done < 6 * 1024 * 1024) {
+            QTest::qWait(50);
+            seen.append(run->job->progress().downSpeed);
+        }
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        QVERIFY(seen.size() > 20);
+        QList<qint64> sorted = seen;
+        std::sort(sorted.begin(), sorted.end());
+        const qint64 median = sorted[sorted.size() / 2];
+        qInfo("speed samples: min %lld, median %lld, max %lld B/s", sorted.first(), median, sorted.last());
+        QVERIFY2(sorted.first() * 2 >= median, qPrintable(QStringLiteral("min %1 median %2").arg(sorted.first()).arg(median)));
+        QVERIFY2(median > 600 * 1024 && median < 1600 * 1024, qPrintable(QString::number(median)));
+    }
+
+    // Uneven connections (one at half speed, not slow enough to be rescued): a connection that finishes its
+    // range takes half of the largest remaining one, so every connection stays busy to the end (IDM-style).
+    void finishedConnectionsStealWorkToTheEnd()
+    {
+        RangeServer server(randomBytes(8 * 1024 * 1024, 24));
+        server.rateFor = [](qint64 begin) { return begin == 0 ? 512 * 1024 : 1024 * 1024; };
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}};
+        QElapsedTimer clock;
+        clock.start();
+        auto run = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return run->job->progress().connections == 4; }, 10000));
+        int fewest = 4;
+        while (!run->done && !run->error && run->job->progress().done < 7 * 1024 * 1024) {
+            fewest = std::min(fewest, int(run->job->progress().connections));
+            QTest::qWait(20);
+        }
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        const qint64 ms = clock.elapsed();
+        qInfo("4 connections (one at half speed), 8 MiB: %lld ms, fewest busy connections before the last MiB: %d",
+              ms, fewest);
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        QVERIFY2(fewest >= 3, qPrintable(QString::number(fewest)));
+        QVERIFY2(ms < 3800, qPrintable(QString::number(ms)));   // no stealing: > 4 s for the 2 MiB at 512 KiB/s
+    }
+
+    // A connection that stops sending without closing (a CDN hiccup) holds the range it had: it is dropped
+    // after stallTimeout and the range retried, instead of the file waiting a minute for its last bytes.
+    void stalledConnectionIsDroppedAndRetried()
+    {
+        RangeServer server(randomBytes(4 * 1024 * 1024, 25));
+        server.rateFor = [](qint64) { return 2 * 1024 * 1024; };
+        server.stallOnceAt = 2 * 1024 * 1024;   // the third of four ranges
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}, {QStringLiteral("stallTimeout"), 3}};
+        QElapsedTimer clock;
+        clock.start();
+        auto run = launch(spec);
+        QVERIFY2(waitEnd(*run, 30000), run->error ? qPrintable(run->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        QVERIFY2(clock.elapsed() < 15000, qPrintable(QString::number(clock.elapsed())));
+    }
+
     void checksumMismatchFails()
     {
         RangeServer server(randomBytes(64 * 1024, 2));

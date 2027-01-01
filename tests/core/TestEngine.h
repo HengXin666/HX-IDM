@@ -21,6 +21,7 @@ struct EngineStats {
     QList<QPair<int, bool>> wantedCalls;
     QList<bool> cancels;
     qint64 chunk = 100;
+    QHash<QString, int> connections;    // last setMaxConnections by source
 };
 
 class TestJob : public Job {
@@ -75,6 +76,7 @@ public:
         return p;
     }
     void setFileWanted(qint32 index, bool wanted) override { m_stats.wantedCalls.append({index, wanted}); }
+    void setMaxConnections(int n) override { m_stats.connections[m_ctx.spec.source] = n; }
     QByteArray saveState() const override { return QByteArray::number(m_done); }
 
 private:

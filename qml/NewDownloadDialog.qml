@@ -127,7 +127,7 @@ Dialog {
         passcode.text = ""
         dirField.text = app.setting("download/dir")
         const c = connectionChoices.indexOf(Number(app.setting("download/connections")))
-        connections.currentIndex = c >= 0 ? c : 2
+        connections.currentIndex = c >= 0 ? c : connectionChoices.indexOf(16)
         queue.currentIndex = 0
         recent = recentDirs()
         open()

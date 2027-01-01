@@ -22,11 +22,13 @@ QString fileNameFromUrl(const QUrl &url);                         // empty if no
 QString sanitizeFileName(const QString &name);                    // no separators, never empty
 
 struct JobOptions {
-    int maxConnections = 8;
+    int maxConnections = 16;
     int maxRetries = 5;
+    int stallSeconds = 15;   // a connection that moves no byte this long is dropped and its range retried
     QByteArray sha256;   // lower-case hex, empty = no check
     QByteArray md5;
     QString proxy;
+    QString caFile;      // extra CA bundle (PEM) for https, e.g. a NAS with its own CA
     QString userAgent = QStringLiteral("HX-IDM/0.1");
     QList<QByteArray> headers;   // "Name: value", excluding User-Agent
 };

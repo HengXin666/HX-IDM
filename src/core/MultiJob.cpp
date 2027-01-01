@@ -106,6 +106,10 @@ MultiJob::MultiJob(const JobContext &ctx, EngineFor engineFor, const QList<ItemP
     : m_ctx(ctx), m_engineFor(std::move(engineFor))
 {
     m_maxConnections = ctx.spec.options.value(QStringLiteral("maxConnections"), 0).toInt();
+    m_parallel = std::clamp(ctx.spec.options.value(QStringLiteral("parallelFiles"), kParallel).toInt(), 1, 16);
+    m_taskConnections = std::max(0, ctx.spec.options.value(QStringLiteral("taskConnections"), 0).toInt());
+    m_tick.setInterval(250);
+    connect(&m_tick, &QTimer::timeout, this, &MultiJob::onTick);
     if (!plans.isEmpty()) {
         for (const auto &plan : plans) {
             Part p;
@@ -151,6 +155,9 @@ void MultiJob::start()
     if (m_running || m_finished)
         return;
     m_running = true;
+    m_speed.clear();
+    m_windowSpeed = -1;
+    m_tick.start();
     for (auto &p : m_parts) {
         p.failed = false;
         if (p.job)
@@ -165,15 +172,24 @@ void MultiJob::pause()
     if (!m_running)
         return;
     m_running = false;
+    stopTicking();
     for (auto &p : m_parts) {
         if (p.job)
             p.job->pause();
     }
 }
 
+void MultiJob::stopTicking()
+{
+    m_tick.stop();
+    m_speed.clear();
+    m_windowSpeed = -1;
+}
+
 void MultiJob::cancel(bool deleteFiles)
 {
     m_running = false;
+    stopTicking();
     const QDir root(m_ctx.spec.saveDir);
     for (auto &p : m_parts) {
         if (p.job) {
@@ -198,9 +214,65 @@ void MultiJob::cancel(bool deleteFiles)
     }
 }
 
-int MultiJob::partConnections() const
+int MultiJob::budget() const
 {
-    return std::max(1, m_maxConnections / kParallel);
+    if (m_maxConnections <= 0)
+        return 0;
+    return m_taskConnections > 0 ? m_taskConnections : m_maxConnections * m_parallel;
+}
+
+int MultiJob::moving() const
+{
+    int n = 0;
+    for (const auto &p : m_parts)
+        n += p.job && !p.tailing ? 1 : 0;
+    return n;
+}
+
+int MultiJob::partConnections(int movingFiles) const
+{
+    return std::clamp(budget() / std::max(1, movingFiles), 1, kMaxPartConnections);
+}
+
+// Gives every moving file its even share of the budget; a tailing file keeps what it has (it cannot split
+// any more, and lowering it would not close its connections anyway).
+void MultiJob::rebalance()
+{
+    if (m_maxConnections <= 0)
+        return;
+    const int share = partConnections(moving());
+    for (auto &p : m_parts) {
+        if (!p.job || p.tailing || p.connections == share)
+            continue;
+        p.connections = share;
+        p.job->setMaxConnections(share);
+    }
+}
+
+void MultiJob::onTick()
+{
+    if (!m_running)
+        return stopTicking();
+    qint64 done = 0;
+    bool changed = false;
+    for (auto &p : m_parts) {
+        if (!p.wanted)
+            continue;
+        const TaskProgress pr = partProgress(p);
+        done += pr.done;
+        if (!p.job || p.tailing)
+            continue;
+        // In its last bytes: a file that moves bytes and has less left than 4 MiB or ~2 s of its speed
+        const qint64 left = pr.total - pr.done;
+        if (pr.total > 0 && pr.done > 0 && left <= std::max(kTailBytes, pr.downSpeed * 2)) {
+            p.tailing = true;
+            changed = true;
+        }
+    }
+    m_speed.add(SpeedWindow::Clock::now(), done);
+    m_windowSpeed = m_speed.ready() ? m_speed.bytesPerSecond() : -1;
+    if (changed)
+        pump();
 }
 
 void MultiJob::pump()
@@ -221,10 +293,17 @@ void MultiJob::pumpOnce()
 {
     if (!m_running)
         return;
-    int active = 0;
+    int running = 0;
     for (const auto &p : m_parts)
-        active += p.job ? 1 : 0;
-    for (int i = 0; i < int(m_parts.size()) && active < kParallel; ++i) {
+        running += p.job ? 1 : 0;
+    int active = moving();
+    // Files that will start now share the budget with the moving ones from the first byte on
+    int starting = 0;
+    for (const auto &p : m_parts)
+        starting += p.wanted && !p.done && !p.failed && !p.job ? 1 : 0;
+    const int share = partConnections(active + std::min(starting, std::max(0, m_parallel - active)));
+    // at most m_parallel moving files, plus one successor per file in its tail
+    for (int i = 0; i < int(m_parts.size()) && active < m_parallel && running < 2 * m_parallel; ++i) {
         Part &p = m_parts[i];
         if (!p.wanted || p.done || p.failed || p.job)
             continue;
@@ -235,7 +314,7 @@ void MultiJob::pumpOnce()
         }
         TaskSpec spec = p.spec;
         if (m_maxConnections > 0)
-            spec.options.insert(QStringLiteral("maxConnections"), partConnections());
+            spec.options.insert(QStringLiteral("maxConnections"), share);
         JobContext ctx{m_ctx.id, spec, p.resume, m_ctx.bandwidth, QDir(m_ctx.tempDir).filePath(QString::number(i))};
         std::unique_ptr<Job> job = engine->createJob(ctx);
         if (!job) {
@@ -243,6 +322,8 @@ void MultiJob::pumpOnce()
             continue;
         }
         p.job.reset(job.release());
+        p.tailing = false;
+        p.connections = m_maxConnections > 0 ? share : 0;
         Job *j = p.job.get();
         // Each handler checks it still belongs to the part's current job: a stopped job may still have posted
         auto mine = [this, i, j] { return m_parts[i].job.get() == j; };
@@ -270,12 +351,14 @@ void MultiJob::pumpOnce()
                 onPartFinished(i);
         });
         if (m_maxConnections > 0)
-            j->setMaxConnections(partConnections());
+            j->setMaxConnections(share);
         ++active;
+        ++running;
         j->start();   // may finish or fail synchronously
         if (!m_running)
             return;
     }
+    rebalance();
 }
 
 void MultiJob::stopPart(Part &p)
@@ -286,6 +369,8 @@ void MultiJob::stopPart(Part &p)
     p.resume = p.job->saveState();
     p.last = p.job->progress();
     p.job.reset();
+    p.tailing = false;
+    p.connections = 0;
 }
 
 void MultiJob::markFailed(int index, const TaskError &error)
@@ -306,6 +391,8 @@ void MultiJob::onPartFinished(int index)
     p.last = p.job->progress();
     p.resume = p.job->saveState();
     p.job.reset();
+    p.tailing = false;
+    p.connections = 0;
     if (p.last.total >= 0)
         p.size = p.last.total;
     else if (p.size < 0)
@@ -381,6 +468,7 @@ void MultiJob::finishIfDone()
         }
     }
     m_running = false;
+    stopTicking();
     if (!anyWanted) {   // everything deselected: nothing to fetch, hold the task
         emit stateChanged(TaskState::Paused);
         return;
@@ -442,6 +530,8 @@ TaskProgress MultiJob::progress() const
         }
         offset += pr.total;
     }
+    if (m_windowSpeed >= 0)
+        out.downSpeed = m_windowSpeed;   // the files' bytes over the last seconds: no dip when one hands over
     out.total = laidOut ? offset : -1;
     out.map = coverageMap(out.segments, out.total);
     return out;
@@ -474,10 +564,9 @@ void MultiJob::setFileWanted(qint32 index, bool wanted)
 void MultiJob::setMaxConnections(int n)
 {
     m_maxConnections = n;
-    for (auto &p : m_parts) {
-        if (p.job)
-            p.job->setMaxConnections(partConnections());
-    }
+    for (auto &p : m_parts)
+        p.connections = 0;   // every moving file gets the new share
+    rebalance();
 }
 
 QByteArray MultiJob::saveState() const

@@ -1,5 +1,6 @@
 #include "Curl.h"
 
+#include <QFile>
 #include <mutex>
 
 namespace hxidm::http {
@@ -29,12 +30,15 @@ void applyCommon(CURL *easy, const QByteArray &url, const JobOptions &opts, curl
     curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 30L);
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, long(opts.stallSeconds));   // was 60 s: a stalled CDN connection
+                                                                                // held the file's last bytes (#24)
     curl_easy_setopt(easy, CURLOPT_TCP_KEEPALIVE, 1L);
     const QByteArray ua = opts.userAgent.toUtf8();
     curl_easy_setopt(easy, CURLOPT_USERAGENT, ua.constData());   // libcurl copies string options
     if (!opts.proxy.isEmpty())
         curl_easy_setopt(easy, CURLOPT_PROXY, opts.proxy.toUtf8().constData());
+    if (!opts.caFile.isEmpty())
+        curl_easy_setopt(easy, CURLOPT_CAINFO, QFile::encodeName(opts.caFile).constData());
     if (headers)
         curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
 }

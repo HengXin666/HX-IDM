@@ -35,6 +35,10 @@ Downloader::~Downloader()
 void Downloader::run()
 {
     multi_ = curl_multi_init();
+    // One TCP connection per running segment (#24). libcurl >= 7.62 multiplexes every transfer to a host onto
+    // one HTTP/2 connection; a CDN that limits each connection then gives N segments the speed of one, and
+    // the bytes a truncated (split) stream had in flight are thrown away on that shared connection.
+    curl_multi_setopt(multi_, CURLMOPT_PIPELINING, long(CURLPIPE_NOTHING));
     {
         std::lock_guard lock(shared_.mutex);
         shared_.multi = multi_;
@@ -153,6 +157,7 @@ Downloader::LoopExit Downloader::loop()
             r.seg.done = 0;   // a single stream always restarts from byte 0
     }
     lastTick_ = Clock::now();
+    window_.clear();
     for (;;) {
         if (shared_.stop.load())
             return abortAll(), LoopExit::Stopped;

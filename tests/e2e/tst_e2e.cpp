@@ -234,7 +234,7 @@ void TestE2e::restAddDownloadsThroughCore()
     QVERIFY2(stateOf(rt->tasks(), id) == TaskState::Completed, qPrintable(errorOf(rt->tasks(), id)));
     const auto snap = *rt->tasks().task(id);
     QCOMPARE(snap.spec.saveDir, dir.filePath(QStringLiteral("dl")));   // filled from the settings page default
-    QCOMPARE(snap.spec.options.value(QStringLiteral("maxConnections")).toInt(), 8);
+    QCOMPARE(snap.spec.options.value(QStringLiteral("maxConnections")).toInt(), 16);   // the settings default (#24)
     QCOMPARE(fileSha256(QDir(snap.spec.saveDir).filePath(QStringLiteral("rest.bin"))), sha256(body));
     settings->setValue(QStringLiteral("api/enabled"), false);   // the settings page turns the server off live
     QCOMPARE(rt->apiPort(), quint16(0));
