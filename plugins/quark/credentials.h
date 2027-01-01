@@ -1,0 +1,27 @@
+// Quark login: the cookie and User-Agent every API call and direct-link download carries.
+// Firefox source: copy cookies.sqlite (+ -wal/-shm) of the profile to a temp dir and read *.quark.cn rows there, so
+// Firefox's own files are never opened for writing. Fallbacks: quark-dl config.env (QUARK_COOKIE / QUARK_UA), then
+// the manual cookie in the plugin settings. Values are never logged.
+#pragma once
+
+#include "quarkcommon.h"
+
+#include <QHash>
+
+namespace hxidm::quark {
+
+struct Credentials {
+    QString cookie;
+    QString userAgent;
+    QString source;          // "firefox" | "config" | "manual" | "" (none found)
+    bool valid() const { return !cookie.isEmpty(); }
+};
+
+Credentials loadCredentials(const Settings &s);
+
+// Exposed for tests.
+QHash<QString, QString> parseConfigEnv(const QString &path);
+QString firefoxProfileDir(const QString &configured);   // "" when none
+QString firefoxQuarkCookie(const QString &profileDir);
+
+} // namespace hxidm::quark

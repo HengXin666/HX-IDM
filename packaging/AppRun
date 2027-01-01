@@ -1,0 +1,6 @@
+#!/bin/sh
+# AppImage entry for hxidm. Qt finds its plugins and QML through usr/bin/qt.conf and every library through the rpath
+# linuxdeploy set, so no LD_LIBRARY_PATH / QT_* is exported (download hooks and players hxidm starts inherit this
+# environment). HX-IDM plugins sit in usr/bin/plugins, which the app scans as <applicationDirPath>/plugins.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/hxidm" "$@"

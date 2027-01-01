@@ -1,0 +1,193 @@
+# x86_64 AppImage of HX-IDM for ~/Apps (packaging/build-appimage.sh, packaging/install-appimage.sh), modelled on
+# HX-MiteMite's appimage.yml: Qt 6.8 from install-qt-action, libtorrent-rasterbar / libcurl / OpenSSL from Ubuntu,
+# HX-UI-Qt checked out at hxui_ref, linuxdeploy + plugin-qt, appimagetool, then a smoke test of the AppImage alone.
+# Every run uploads the AppImage as an artifact. A push to main publishes Release v<version>-r<n> (latest), a v<version>
+# tag publishes that Release, a manual run with publish=true publishes prerelease v<version>-r<n>-g<sha> from any branch.
+name: appimage
+
+on:
+  pull_request:
+    paths: ["src/**", "qml/**", "include/**", "plugins/**", "cli/**", "packaging/**", "CMakeLists.txt",
+            ".github/workflows/appimage.yml"]
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the AppImage as a Release (a prerelease unless run on main)
+        type: boolean
+        default: false
+      hxui_ref:
+        description: HX-UI-Qt ref (empty = v0.16.0 if that tag exists, else feat/download-components)
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appimage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        run: |
+          VERSION="$(sed -nE 's/^project\(HX-IDM VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "${VERSION}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match CMakeLists.txt ${VERSION}"; exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then RELEASE="${VERSION}"
+          elif [ "${GITHUB_REF}" = "refs/heads/main" ]; then RELEASE="${VERSION}-r$(git rev-list --count HEAD)"
+          else RELEASE="${VERSION}-r$(git rev-list --count HEAD)-g$(git rev-parse --short=7 HEAD)"; fi
+          echo "RELEASE=${RELEASE}" >> "${GITHUB_ENV}"
+
+      # CMakeLists.txt pins HX-UI-Qt v0.16.0 for the download components of HengXin666/HX-UI-Qt#39 (SpeedGraph,
+      # SegmentMap...). Upstream's v0.16.0 tag is another release without them, so the default takes that tag only if it
+      # has them, else the PR branch
+      - name: HX-UI-Qt checkout
+        env:
+          WANT: ${{ inputs.hxui_ref }}
+        run: |
+          url=https://github.com/HengXin666/HX-UI-Qt.git
+          if [ -n "${WANT}" ]; then candidates="${WANT}"; else candidates="v0.16.0 feat/download-components"; fi
+          for ref in ${candidates}; do
+            rm -rf _hxui
+            git clone -q --depth 1 --branch "${ref}" "${url}" _hxui || continue
+            if [ -n "${WANT}" ] || [ -f _hxui/src/qml/SpeedGraph.qml ]; then
+              echo "HXUI_REF=${ref} ($(git -C _hxui rev-parse --short HEAD))" | tee -a "${GITHUB_ENV}"
+              echo "HX-UI-Qt: ${ref} $(git -C _hxui rev-parse --short HEAD)" >> "${GITHUB_STEP_SUMMARY}"
+              exit 0
+            fi
+            echo "${ref} has no download components (src/qml/SpeedGraph.qml)"
+          done
+          echo "::error::no usable HX-UI-Qt ref among: ${candidates}"; exit 1
+
+      # the xcb runtime libs only let linuxdeploy-plugin-qt resolve the xcb platform plugin it always deploys;
+      # build-appimage.sh strips it and everything X11 from the AppDir again. extra-cmake-modules: fcitx5-qt's plugin
+      - name: System packages (build tools, libtorrent / curl / OpenSSL, wayland runtime libs, ECM and wayland dev files for fcitx5-qt)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config file patchelf librsvg2-bin \
+            desktop-file-utils dbus libtorrent-rasterbar-dev libboost-dev libcurl4-openssl-dev libssl-dev \
+            libgl-dev libegl-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 extra-cmake-modules \
+            libwayland-dev wayland-protocols
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qthttpserver qtwebsockets
+          cache: true
+
+      - name: Build AppImage
+        env:
+          HXIDM_EXPECT_VERSION: ${{ env.VERSION }}
+          HXIDM_APPIMAGE_TOOLS: ${{ runner.temp }}/appimage-tools
+        run: FETCHCONTENT_SOURCE_DIR_HXUIQT="${GITHUB_WORKSPACE}/_hxui" packaging/build-appimage.sh
+
+      - name: Smoke test (version, desktop entry, every page built and torn down, resident start, native host)
+        run: |
+          app="${PWD}/dist/HX-IDM-${VERSION}-x86_64.AppImage"
+          # drop install-qt-action's Qt paths so only what the AppImage bundles is used
+          unset QT_PLUGIN_PATH QML2_IMPORT_PATH QML_IMPORT_PATH LD_LIBRARY_PATH
+          export APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+          scratch="$(mktemp -d)"
+          export HOME="${scratch}/home" XDG_CONFIG_HOME="${scratch}/config" XDG_DATA_HOME="${scratch}/data" \
+            XDG_CACHE_HOME="${scratch}/cache" XDG_RUNTIME_DIR="${scratch}/run"
+          mkdir -p "${HOME}" "${XDG_RUNTIME_DIR}" && chmod 700 "${XDG_RUNTIME_DIR}"
+          out="$("${app}" --version)"
+          echo "${out}"
+          case "${out}" in *"${VERSION}"*) ;; *) echo "::error::--version did not print ${VERSION}"; exit 1 ;; esac
+          desktop-file-validate packaging/hx-idm.desktop
+          # the input method on a Plasma Wayland session with QT_IM_MODULE=fcitx: Wayland text-input first, fcitx as
+          # fallback, never xcb (no compositor here: only the [ime] line printed before QApplication counts)
+          ime="$(env -u QT_QPA_PLATFORM WAYLAND_DISPLAY=hx-ci-none XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx \
+            timeout 30 "${app}" --start-hidden 2>&1 | grep -m1 '\[ime\]' || true)"
+          echo "${ime}"
+          case "${ime}" in *"[ime] wayland;fcitx"*) ;; *) echo "::error::Wayland input method path not selected"; exit 1 ;; esac
+          (cd "${scratch}" && "${app}" --appimage-extract >/dev/null)
+          ls "${scratch}/squashfs-root/usr/plugins/platforms" "${scratch}/squashfs-root/usr/plugins/platforminputcontexts"
+          test -e "${scratch}/squashfs-root/usr/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so" \
+            || { echo "::error::no fcitx5 plugin in the AppImage"; exit 1; }
+          if find "${scratch}/squashfs-root" -name 'libqxcb*' -o -name 'libQt6XcbQpa*' | grep -q .; then
+            echo "::error::xcb in the AppImage"; exit 1
+          fi
+          rm -rf "${scratch}/squashfs-root"
+          # the build tree's plugin dir is baked in as a dev fallback; only usr/bin/plugins may be found
+          rm -rf build/appimage/qt/plugins-dist
+          set -o pipefail
+          "${app}" --recreate-check 2 2>&1 | tee recreate.log
+          if grep -E 'failed to load component|is not a type|unavailable' recreate.log; then
+            echo "::error::the UI did not load from the AppImage"
+            exit 1
+          fi
+          # resident start: still running after 8 s (timeout's 124), every bundled plugin loaded
+          set +e
+          dbus-run-session -- timeout 8 "${app}" --start-hidden > resident.log 2>&1
+          rc=$?
+          set -e
+          cat resident.log
+          [ "${rc}" -eq 124 ] || { echo "::error::--start-hidden exited with ${rc}"; exit 1; }
+          if grep -E 'hxidm\.plugin: plugin .* failed' resident.log; then
+            echo "::error::a bundled plugin failed to load"; exit 1
+          fi
+          # browser native messaging, the way Firefox runs it: install into the scratch HOME, then the host must start
+          # HX-IDM hidden and hand it a download over the single-instance socket (REST on only to read the task back)
+          mkdir -p "${XDG_CONFIG_HOME}/HX"
+          printf '[api]\nenabled=true\nport=17899\ntoken=native-smoke\n' > "${XDG_CONFIG_HOME}/HX/HX-IDM.conf"
+          APPS_DIR="${scratch}/Apps" SYSTEMCTL=false packaging/install-appimage.sh "${app}"
+          set +e
+          dbus-run-session -- python3 packaging/native-host-smoke.py \
+            "${HOME}/.mozilla/native-messaging-hosts/org.hx.idm.json" hx-idm@hengxin666 17899 native-smoke
+          rc=$?
+          pkill -f 'hxidm --start-hidden'
+          set -e
+          [ "${rc}" -eq 0 ] || { echo "::error::native messaging host smoke test failed"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HX-IDM-${{ env.VERSION }}-x86_64.AppImage
+          path: |
+            dist/HX-IDM-*.AppImage
+            dist/SHA256SUMS
+
+      - name: Release files
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish)
+        run: |
+          mkdir release
+          cp "dist/HX-IDM-${VERSION}-x86_64.AppImage" release/
+          install -m 0755 packaging/update.sh release/update.sh
+          (cd release && sha256sum HX-IDM-*.AppImage update.sh > SHA256SUMS && cat SHA256SUMS)
+          echo "PUBLISH=1" >> "${GITHUB_ENV}"
+
+      - name: Publish release v${{ env.RELEASE }}
+        if: env.PUBLISH == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.RELEASE }}
+          target_commitish: ${{ github.sha }}
+          name: HX-IDM ${{ env.RELEASE }}
+          body: "HX-UI-Qt ${{ env.HXUI_REF }}"
+          prerelease: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
+          make_latest: ${{ github.ref_type == 'tag' || github.ref == 'refs/heads/main' }}
+          fail_on_unmatched_files: true
+          files: |
+            release/HX-IDM-${{ env.VERSION }}-x86_64.AppImage
+            release/SHA256SUMS
+            release/update.sh

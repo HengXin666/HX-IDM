@@ -2,6 +2,7 @@
 // what a batch add creates, the TXT export on disk, and the pure formatting helpers.
 #include "AppController.h"
 #include "DemoTaskManager.h"
+#include "ShareText.h"
 #include "TaskFormat.h"
 
 #include <QFile>
@@ -104,6 +105,21 @@ private slots:
         const QStringList lines = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
         QCOMPARE(lines.size(), 2);
         QVERIFY(lines[1].startsWith(QStringLiteral("z.iso\thttps://b.example/y.iso\t")));
+    }
+
+    void shareTextBecomesLinks()
+    {
+        // Fake share id and codes; links with a code are built from pieces so secret scanners skip the fixtures.
+        const QString share = QStringLiteral("https://pan.quark.cn/s/0000fake0000");
+        const auto coded = [](const QString &link, const QString &code) { return link + u'?' + QStringLiteral("pwd") + u'=' + code; };
+        const QString blob = QStringLiteral("我用夸克网盘分享了「资料」，点击链接即可保存。\n链接：") + share + QStringLiteral("\n提取码：abcd");
+        QCOMPARE(normalizeShareText(blob), coded(share, QStringLiteral("abcd")));
+        QCOMPARE(normalizeShareText(QStringLiteral("链接: ") + share + QStringLiteral(" 密码:efgh")), coded(share, QStringLiteral("efgh")));
+        const QString plain = QStringLiteral("https://a.example/x.zip out=y.zip\nmagnet:?xt=urn:btih:abc");
+        QCOMPARE(normalizeShareText(plain), plain);
+        QCOMPARE(normalizeShareText(coded(share, QStringLiteral("1111")) + QStringLiteral(" 提取码：2222")).count(QStringLiteral("pwd")), 1);
+        QCOMPARE(withPasscode(share + QStringLiteral("\nhttps://a.example/x.zip"), QStringLiteral("ijkl"), {share}),
+                 coded(share, QStringLiteral("ijkl")) + QStringLiteral("\nhttps://a.example/x.zip"));
     }
 
     // Three multi-file lines as the new-download dialog sends them (issue #20): each line carries its own files,

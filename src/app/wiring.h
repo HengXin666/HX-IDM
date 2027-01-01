@@ -5,6 +5,8 @@
 //   AppController controller(&rt->tasks(), &settings, rt->demo());
 #pragma once
 
+#include "UpstreamListModel.h"
+
 #include <hxidm/services.h>
 
 #include <QJsonObject>
@@ -42,11 +44,15 @@ public:
     TaskManager &tasks();
     bool demo() const;
     AppPluginHost pluginHost();
+    AppUpstreams upstreams();      // demo: a fixed list, no network
+    // Background upstream checks run only while active (the window is shown), at most every 30 min each.
+    void setUpstreamChecksActive(bool active);
     rss::RssService *rss();        // nullptr in demo
     quint16 apiPort() const;       // 0 when the API server is off
 
 signals:
     void pluginsChanged();
+    void upstreamsChanged();
     void showRequested();          // HX-Island "打开": show or re-create the window
 
 private:

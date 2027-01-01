@@ -1,5 +1,6 @@
 #include "AppController.h"
 
+#include "ShareText.h"
 #include "TaskFormat.h"
 
 #include <QClipboard>
@@ -62,9 +63,12 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
         const auto prev = lastState_.value(id.value, snap->state);
         if (prev != snap->state)
             log(id, tr("状态: %1 → %2").arg(stateKey(prev), stateKey(snap->state)));
+        const bool known = lastState_.contains(id.value);
         lastState_.insert(id.value, snap->state);
         if (movesData(prev) != movesData(snap->state))
             updateSampler();
+        if (!known || prev != snap->state)
+            emit tasksChanged();
         if (snap->state == TaskState::Selecting && pendingSelection_.contains(id.value))
             QMetaObject::invokeMethod(this, [this, id, wanted = pendingSelection_.take(id.value)] {
                 tm_->resolveSelection(id, wanted);
@@ -80,9 +84,17 @@ AppController::AppController(TaskManager *tasks, AppSettings *settings, bool dem
     for (const char *k : {"download/limitDown", "download/limitUp", "general/clipboardWatch"})
         applySetting(QString::fromLatin1(k), settings_->value(QString::fromLatin1(k)));
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &AppController::onClipboard);
+    connect(tm_, &TaskManager::taskAdded, this, [this](TaskId id) {
+        if (const auto snap = tm_->task(id); snap && !lastState_.contains(id.value)) {
+            lastState_.insert(id.value, snap->state);
+            updateSampler();
+        }
+        emit tasksChanged();
+    });
     connect(tm_, &TaskManager::taskRemoved, this, [this](TaskId id) {
         lastState_.remove(id.value);
         updateSampler();
+        emit tasksChanged();
     });
     sampler_.setInterval(1000);
     connect(&sampler_, &QTimer::timeout, this, &AppController::sampleSpeed);
@@ -143,14 +155,21 @@ void AppController::applySetting(const QString &key, const QVariant &value)
     emit settingChanged(key, value);
 }
 
+QString AppController::linkOnClipboard() const
+{
+    const QString text = QGuiApplication::clipboard()->text().trimmed();
+    return looksLikeLink(text) ? text : QString();
+}
+
 void AppController::onClipboard()
 {
     if (!clipboardWatch_)
         return;
-    const QString text = QGuiApplication::clipboard()->text().trimmed();
-    if (text == lastClip_)
+    const QString clip = QGuiApplication::clipboard()->text().trimmed();
+    if (clip == lastClip_)
         return;
-    lastClip_ = text;
+    lastClip_ = clip;
+    const QString text = normalizeShareText(clip);   // a netdisk share blob ("链接：… 提取码：…") counts as its link
     if (looksLikeLink(text))
         emit clipboardLink(text);
 }
@@ -164,7 +183,7 @@ QVariantList AppController::add(const QString &batch, const QString &dir, const 
     QVariantMap common = options;
     common.remove(QStringLiteral("wantedByLine"));
     QVariantList ids;
-    const auto lines = parseBatch(batch);
+    const auto lines = parseBatch(normalizeShareText(batch));
     for (int i = 0; i < lines.size(); ++i) {
         const auto &line = lines.at(i);
         QList<qint32> wanted;
@@ -195,7 +214,7 @@ QVariantList AppController::add(const QString &batch, const QString &dir, const 
 void AppController::preview(const QString &batch)
 {
     const int gen = ++previewGen_;
-    const auto lines = parseBatch(batch);
+    const auto lines = parseBatch(normalizeShareText(batch));
     auto results = std::make_shared<QVariantList>();
     results->resize(lines.size());
     auto pending = std::make_shared<int>(int(lines.size()));
@@ -214,12 +233,17 @@ void AppController::preview(const QString &batch)
                          {QStringLiteral("size"), -1.0}, {QStringLiteral("files"), QVariantList{}},
                          {QStringLiteral("error"), QString()}};
         (*results)[i] = item;
+        const bool hasOutName = !line.outName.isEmpty();
         const auto resolvers = tm_->registry().resolversFor(QUrl(line.source));
         if (resolvers.isEmpty()) {
-            finishOne();
+            inspectLine(line.source, hasOutName, [results, i, item, finishOne](const QVariantMap &found) mutable {
+                for (auto it = found.begin(); it != found.end(); ++it)
+                    item.insert(it.key(), it.value());
+                (*results)[i] = item;
+                finishOne();
+            });
             continue;
         }
-        const bool hasOutName = !line.outName.isEmpty();
         resolvers.first()->resolve(QUrl(line.source), {}).then(this, [results, i, item, hasOutName, finishOne](ResolveResult r) mutable {
             if (!r.error.isEmpty()) {
                 item.insert(QStringLiteral("error"), r.error);
@@ -411,6 +435,7 @@ void AppController::onEvent(const TaskEvent &e)
     case TaskEvent::Kind::Failed:
         log(e.task.id, tr("失败: %1").arg(e.task.error.message));
         emit taskFinished(name, false, e.task.error.message);
+        suggestAction(e.task.id);
         break;
     case TaskEvent::Kind::Removed: logs_.remove(e.task.id.value); break;
     }

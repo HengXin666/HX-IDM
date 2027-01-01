@@ -15,6 +15,33 @@ target_link_libraries(hxidm_hello_hook PRIVATE Qt6::Core)
 set_target_properties(hxidm_hello_hook PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
 target_sources(hxidm_hello_hook PRIVATE hello-hook/hellohook.json)
 
+# Quark share engine (plugins/quark): the flow lives in a static lib the tests link directly; the module wraps it.
+qt_add_library(hxidm_quark_core STATIC
+    quark/quarkcommon.h quark/quarkcommon.cpp
+    quark/credentials.h quark/credentials.cpp
+    quark/quarkapi.h quark/quarkapi.cpp
+    quark/ledger.h quark/ledger.cpp
+    quark/quarkjob.h quark/quarkjob.cpp
+    quark/unpack.h quark/unpack.cpp
+    quark/quarkengine.h quark/quarkengine.cpp)
+target_include_directories(hxidm_quark_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/quark)
+# Contract headers and their moc only; never the host's module libs.
+target_link_libraries(hxidm_quark_core PUBLIC hxidm::contract Qt6::Network Qt6::Sql)
+target_compile_definitions(hxidm_quark_core PRIVATE HXIDM_QUARK_BUNDLED_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}/quark")
+set_target_properties(hxidm_quark_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# The module carries its own copy of the contract moc (Job signals), so that lib must be PIC too.
+set_target_properties(hxidm_contract_moc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+qt_add_plugin(hxidm_quark CLASS_NAME QuarkPlugin quark/quarkplugin.h quark/quarkplugin.cpp)
+target_link_libraries(hxidm_quark PRIVATE hxidm_quark_core)
+set_target_properties(hxidm_quark PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
+target_sources(hxidm_quark PRIVATE quark/quark.json)
+add_custom_command(OUTPUT ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/quark/quark-unpack.py ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/quark/quark-unpack.py)
+add_custom_target(hxidm_quark_unpack ALL DEPENDS ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py)
+add_dependencies(hxidm_quark hxidm_quark_unpack)
+
 set(HXIDM_JS_PLUGINS generic-media-sniffer mirror-list netdisk-template qq-flash-transfer)
 set(_copied)
 foreach(p ${HXIDM_JS_PLUGINS})

@@ -32,6 +32,7 @@ QtObject {
                 + "https://example.com/report.pdf out=季度报告.pdf" },
         { file: "dialog-new-torrent", dialog: "new", wait: 900,
           text: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel.2010.1080p" },
+        { file: "dialog-new-netdisk", dialog: "new", wait: 900, text: "https://pan.example.com/s/1AbCdEf?pwd=x9k2" },
         { file: "dialog-new-multi", dialog: "new", wait: 900,
           text: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel.2010.1080p\n"
                 + "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big.Buck.Bunny.2008\n"

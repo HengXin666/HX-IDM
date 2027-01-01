@@ -1,10 +1,13 @@
-// PluginsPanel: one card per plugin with its enable switch and a settings form generated from its schema.
+// PluginsPanel: the direct-link upstream status card, then one card per plugin with its enable switch and a
+// settings form generated from its schema.
 import QtQuick
 import QtQuick.Layouts
 import HxUi
 
 ColumnLayout {
     spacing: Theme.space4
+
+    UpstreamStatusPanel { Layout.fillWidth: true }
 
     EmptyState {
         Layout.fillWidth: true
