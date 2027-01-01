@@ -18,6 +18,7 @@
 | `generic-media-sniffer` | JS resolver | 抓网页, 找 `<video>` / `<source>` / `og:video` / 页面里的 `.m3u8` `.mp4` `.mpd` 等链接 |
 | `mirror-list` | JS accelerator | 按 `{from 正则, to 模板}` 规则生成镜像地址, 追加到下载源 |
 | `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
+| `qq-flash-transfer` | JS resolver | QQ 闪传分享链接 `qfile.qq.com/q/<code>` -> 直链: 免登录, 递归子文件夹, 按 sha1 去重 |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
 
 ## 脚本插件

@@ -5,6 +5,8 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 
+#include <functional>
+
 struct TestRoute {
     int status = 200;
     QByteArray contentType = "text/html; charset=utf-8";
@@ -16,7 +18,10 @@ struct TestRequest {
     QByteArray method;
     QByteArray target;           // path + query
     QHash<QByteArray, QByteArray> headers;   // lower-case names
+    QByteArray body;
 };
+
+using TestHandler = std::function<TestRoute(const TestRequest &)>;
 
 class TestHttpServer : public QTcpServer {
 public:
@@ -30,6 +35,7 @@ public:
     }
     QString url(const QString &path) const { return QStringLiteral("http://127.0.0.1:%1%2").arg(serverPort()).arg(path); }
     void route(const QByteArray &path, TestRoute r) { m_routes.insert(path, std::move(r)); }
+    void handle(const QByteArray &path, TestHandler h) { m_handlers.insert(path, std::move(h)); }
     QList<TestRequest> requests;
 
 private:
@@ -39,9 +45,15 @@ private:
         connect(s, &QTcpSocket::readyRead, s, [this, s] {
             QByteArray &buf = m_buffers[s];
             buf += s->readAll();
-            if (!buf.contains("\r\n\r\n"))
+            const qsizetype end = buf.indexOf("\r\n\r\n");
+            if (end < 0)
                 return;
-            respond(s, parse(buf));
+            TestRequest req = parse(buf);
+            const qsizetype length = req.headers.value("content-length").toLongLong();
+            if (buf.size() < end + 4 + length)
+                return;
+            req.body = buf.mid(end + 4, length);
+            respond(s, req);
             m_buffers.remove(s);
         });
     }
@@ -63,7 +75,8 @@ private:
     {
         requests << req;
         const QByteArray path = req.target.left(req.target.indexOf('?') < 0 ? req.target.size() : req.target.indexOf('?'));
-        TestRoute r = m_routes.value(path, TestRoute{404, "text/plain", "not found", {}});
+        TestRoute r = m_handlers.contains(path) ? m_handlers.value(path)(req)
+                                                : m_routes.value(path, TestRoute{404, "text/plain", "not found", {}});
         if (!r.requiredCookie.isEmpty() && req.headers.value("cookie") != r.requiredCookie)
             r = TestRoute{403, "text/plain", "forbidden", {}};
         s->write("HTTP/1.1 " + QByteArray::number(r.status) + " X\r\nContent-Type: " + r.contentType
@@ -71,5 +84,6 @@ private:
         s->disconnectFromHost();
     }
     QHash<QByteArray, TestRoute> m_routes;
+    QHash<QByteArray, TestHandler> m_handlers;
     QHash<QTcpSocket *, QByteArray> m_buffers;
 };

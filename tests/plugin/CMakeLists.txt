@@ -1,4 +1,4 @@
-qt_add_executable(tst_pluginhost tst_pluginhost.cpp testhttpserver.h testregistry.h testdata.h)
+qt_add_executable(tst_pluginhost tst_pluginhost.cpp testhttpserver.h testregistry.h testdata.h testqfile.h)
 target_link_libraries(tst_pluginhost PRIVATE hxidm_plugin Qt6::Test Qt6::Network)
 target_compile_definitions(tst_pluginhost PRIVATE
     HXIDM_SOURCE_PLUGINS="${PROJECT_SOURCE_DIR}/plugins"

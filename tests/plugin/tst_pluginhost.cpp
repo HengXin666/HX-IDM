@@ -3,11 +3,14 @@
 
 #include "plugin/pluginhost.h"
 #include "testdata.h"
+#include "testqfile.h"
 
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -52,8 +55,8 @@ private slots:
     void loadsBundledScriptPlugins()
     {
         const auto list = host->plugins();
-        QCOMPARE(list.size(), 3);
-        for (const char *id : {"hx.generic-media-sniffer", "hx.mirror-list", "hx.netdisk-template"}) {
+        QCOMPARE(list.size(), 4);
+        for (const char *id : {"hx.generic-media-sniffer", "hx.mirror-list", "hx.netdisk-template", "hx.qq-flash-transfer"}) {
             const PluginRecord *r = record(list, QLatin1String(id));
             QVERIFY2(r, id);
             QVERIFY2(r->error.isEmpty(), qPrintable(r->error));
@@ -106,6 +109,81 @@ private slots:
         QCOMPARE(item.mirrors, QStringList{"https://dl2.example.com/movie.mkv"});
         QCOMPARE(item.headers.value("Cookie"), "SESSION=1");
         QVERIFY(server.requests.last().target.contains("fid=7"));
+    }
+
+    void qqFlashTransferResolvesShare()
+    {
+        FakeQFile qfile(server);
+        const QString share = QStringLiteral("https://qfile.qq.com/q/abc123");
+        Resolver *r = resolverFor(share, "hx.qq-flash-transfer");
+        QVERIFY(r);
+        QVERIFY(!resolverFor("https://qfile.qq.com/other", "hx.qq-flash-transfer"));
+        QVERIFY(host->configure("hx.qq-flash-transfer", {{"apiBase", server.url("")}}));
+
+        const ResolveResult res = await(r->resolve(QUrl(share), {}));
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QCOMPARE(qfile.badSignatures, 0);
+        QStringList titles;
+        for (int i = 0; i < 30; ++i)
+            titles << QStringLiteral("f%1.bin").arg(i, 2, 10, QLatin1Char('0'));
+        titles << QStringLiteral("子目录/a.mp4") << QStringLiteral("子目录/b.txt");
+        for (int i = 30; i < 35; ++i)
+            titles << QStringLiteral("f%1.bin").arg(i);
+        QStringList got;
+        for (const ResolvedItem &i : res.items)
+            got << i.title;
+        QCOMPARE(got, titles);
+        QCOMPARE(qfile.batchSizes, (QList<int>{30, 7}));
+
+        const ResolvedItem &a = res.items.at(30);
+        QCOMPARE(a.url, server.url("/dl/u-a.mp4"));
+        QCOMPARE(a.size, 100);
+        QCOMPARE(a.mime, "video/mp4");
+        QCOMPARE(a.headers.value("Referer"), "https://qfile.qq.com/");
+        QVERIFY(a.headers.value("User-Agent").startsWith("Mozilla/5.0"));
+        QCOMPARE(a.extra.value("sha1").toString(), "sha-a");
+        QCOMPARE(a.extra.value("filesetId").toString(), QString::fromUtf8(FakeQFile::kFileset));
+        QCOMPARE(res.items.first().size, 1000);
+        QCOMPARE(res.items.last().url, server.url("/dl/u-f34.bin"));
+
+        const ResolveResult captcha = await(r->resolve(QUrl("https://qfile.qq.com/q/captcha"), {}));
+        QVERIFY(captcha.items.isEmpty());
+        QVERIFY2(captcha.error.contains("captcha"), qPrintable(captcha.error));
+
+        QNetworkAccessManager nam;
+        QNetworkRequest forged(QUrl(server.url(QByteArray(FakeQFile::kPrefix)
+                                               + "trpc.file.flashtransfer.FlashTransferService/GetFilesetIDByCode")));
+        forged.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+        forged.setRawHeader("x-qq-ar-nonce", "1");
+        forged.setRawHeader("x-qq-ar-timestamp", "2");
+        forged.setRawHeader("x-qq-ar-signature", FakeQFile::sign("{}", "1", "3"));
+        QNetworkReply *reply = nam.post(forged, QByteArray("{}"));
+        QTRY_VERIFY(reply->isFinished());
+        QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 403);
+        QCOMPARE(qfile.badSignatures, 1);
+        delete reply;
+    }
+
+    void qqFlashTransferLive()
+    {
+        if (qEnvironmentVariable("HXIDM_LIVE_QFILE") != "1")
+            QSKIP("set HXIDM_LIVE_QFILE=1 to hit qfile.qq.com");
+        TestRegistry reg;
+        MemoryPluginSettingsStore st;
+        PluginHost h(reg, {QStringLiteral(HXIDM_SOURCE_PLUGINS)}, st);
+        h.loadAll();
+        const QUrl share("https://qfile.qq.com/q/cotciGgIhO");
+        Resolver *r = nullptr;
+        for (Resolver *c : reg.resolversFor(share))
+            r = c->id() == "hx.qq-flash-transfer" ? c : r;
+        QVERIFY(r);
+        const ResolveResult res = await(r->resolve(share, {}), 20000);
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QCOMPARE(res.items.size(), 10);
+        for (const ResolvedItem &i : res.items) {
+            QVERIFY(i.url.startsWith("https://"));
+            QVERIFY(i.size > 0);
+        }
     }
 
     void mirrorListAddsMirrorsPerRules()

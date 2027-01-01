@@ -15,7 +15,7 @@ target_link_libraries(hxidm_hello_hook PRIVATE Qt6::Core)
 set_target_properties(hxidm_hello_hook PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
 target_sources(hxidm_hello_hook PRIVATE hello-hook/hellohook.json)
 
-set(HXIDM_JS_PLUGINS generic-media-sniffer mirror-list netdisk-template)
+set(HXIDM_JS_PLUGINS generic-media-sniffer mirror-list netdisk-template qq-flash-transfer)
 set(_copied)
 foreach(p ${HXIDM_JS_PLUGINS})
     foreach(f manifest.json main.js)
