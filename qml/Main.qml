@@ -31,6 +31,7 @@ AppWindow {
         }
     }
     function newDownload(text) { newDialog.openWith(text || "") }
+    function showView(v) { go(v) }   // the tray's 设置
     function filterTitle(f) {
         const names = { all: qsTr("全部任务"), downloading: qsTr("下载中"), completed: qsTr("已完成"),
                         paused: qsTr("已暂停"), "cat:video": qsTr("视频"), "cat:audio": qsTr("音频"),

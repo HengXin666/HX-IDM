@@ -220,7 +220,7 @@ int main(int argc, char *argv[])
               {.shooting = shooting, .trayAvailable = trayAvailable, .backgroundWithoutTray = cli.isSet(hiddenOpt),
                .startTheme = cli.value(themeOpt)});
     QObject::connect(&ui, &UiHost::loadFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    // The speed sampler serves whoever shows it: the window, or the tray glyph while the window is gone.
+    // The speed sampler serves whoever shows it: the window, or the tray tooltip / progress ring while the window is gone.
     controller.setSpeedShown(trayAvailable);
     QObject::connect(&ui, &UiHost::shownChanged, &controller,
                      [&controller, trayAvailable](bool shown) { controller.setSpeedShown(shown || trayAvailable); });
