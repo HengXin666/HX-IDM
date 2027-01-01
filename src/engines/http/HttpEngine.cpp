@@ -26,7 +26,7 @@ public:
 
 std::unique_ptr<Engine> makeEngine()
 {
-    ensureCurlGlobalInit();
+    curlxx::globalInit();
     return std::make_unique<HttpEngine>();
 }
 

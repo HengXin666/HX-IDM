@@ -7,12 +7,16 @@ namespace hxidm::http {
 
 namespace {
 
-QByteArray headerValue(const QByteArray &line, const char *name)
+// The trimmed value of `line` when it is the header `name`, else empty. No allocation for other headers.
+QByteArray headerValue(std::string_view line, QLatin1StringView name)
 {
-    const auto colon = line.indexOf(':');
-    if (colon <= 0 || line.left(colon).trimmed().compare(name, Qt::CaseInsensitive) != 0)
+    const auto colon = line.find(':');
+    if (colon == std::string_view::npos || colon == 0)
         return {};
-    return line.mid(colon + 1).trimmed();
+    const QLatin1StringView key = QLatin1StringView(line.data(), qsizetype(colon)).trimmed();
+    if (key.compare(name, Qt::CaseInsensitive) != 0)
+        return {};
+    return QByteArray(line.data() + colon + 1, qsizetype(line.size() - colon - 1)).trimmed();
 }
 
 } // namespace
@@ -45,49 +49,43 @@ void Downloader::startTransfer(int index)
             t->sentValidator = true;
         }
     }
-    t->headers = buildHeaders(opts_, extra);
-    t->easy.reset(curl_easy_init());
-    CURL *e = t->easy.get();
-    applyCommon(e, url, opts_, t->headers.get());
-    if (isHttpUrl(url))
-        curl_easy_setopt(e, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_1_1));   // see CURLMOPT_PIPELINING in run()
-    curl_easy_setopt(e, CURLOPT_ERRORBUFFER, t->error);
-    curl_easy_setopt(e, CURLOPT_PRIVATE, t.get());
-    curl_easy_setopt(e, CURLOPT_WRITEFUNCTION, &Downloader::onWrite);
-    curl_easy_setopt(e, CURLOPT_WRITEDATA, t.get());
-    curl_easy_setopt(e, CURLOPT_HEADERFUNCTION, &Downloader::onHeader);
-    curl_easy_setopt(e, CURLOPT_HEADERDATA, t.get());
-    if (remote_.ranges) {
-        const QByteArray range = QByteArray::number(row.pos()) + '-' + QByteArray::number(row.seg.end - 1);
-        curl_easy_setopt(e, CURLOPT_RANGE, range.constData());
+    t->http = isHttpUrl(url);
+    Transfer *raw = t.get();
+    cx::Easy &e = t->easy;
+    applyCommon(e, url, opts_, buildHeaders(opts_, extra));
+    cx::SegmentPolicy::apply(e, std::string_view(url.constData(), size_t(url.size())));
+    e.user(raw)
+        .onWrite([raw](std::span<const std::byte> data) { return raw->owner->onBody(*raw, data); })
+        .onHeader([raw](std::string_view line) { return onHeaderLine(*raw, line); });
+    if (remote_.ranges)
+        e.range(row.pos(), row.seg.end - 1);
+    if (auto added = multi_->add(e); !added) {
+        fail(makeError(added.error(), 0));
+        return;
     }
-    curl_multi_add_handle(multi_, e);
     transfers_.push_back(std::move(t));
 }
 
-size_t Downloader::onHeader(char *data, size_t size, size_t n, void *user)
+cx::Flow Downloader::onHeaderLine(Transfer &t, std::string_view line)
 {
-    auto *t = static_cast<Transfer *>(user);
-    const QByteArray line(data, qsizetype(size * n));
-    if (line.startsWith("HTTP/")) {
-        t->etag.clear();
-        t->lastModified.clear();
-        t->contentRange.clear();
+    if (line.starts_with("HTTP/")) {
+        t.etag.clear();
+        t.lastModified.clear();
+        t.contentRange.clear();
     }
-    if (auto v = headerValue(line, "ETag"); !v.isEmpty())
-        t->etag = v;
-    if (auto v = headerValue(line, "Last-Modified"); !v.isEmpty())
-        t->lastModified = v;
-    if (auto v = headerValue(line, "Content-Range"); !v.isEmpty())
-        t->contentRange = v;
-    return size * n;
+    if (auto v = headerValue(line, QLatin1StringView("ETag")); !v.isEmpty())
+        t.etag = v;
+    else if (auto v = headerValue(line, QLatin1StringView("Last-Modified")); !v.isEmpty())
+        t.lastModified = v;
+    else if (auto v = headerValue(line, QLatin1StringView("Content-Range")); !v.isEmpty())
+        t.contentRange = v;
+    return cx::Flow::Continue;
 }
 
 // First body byte of an http response: is it the range we asked for, from the file we started?
 bool Downloader::checkResponse(Transfer &t)
 {
-    long status = 0;
-    curl_easy_getinfo(t.easy.get(), CURLINFO_RESPONSE_CODE, &status);
+    const long status = t.easy.responseCode().value_or(0);
     const Row &row = rows_[t.row];
     if (status == 206) {
         const auto cr = parseContentRange(t.contentRange);
@@ -103,41 +101,44 @@ bool Downloader::checkResponse(Transfer &t)
     return t.outcome == Outcome::None;
 }
 
-size_t Downloader::onWrite(char *data, size_t size, size_t n, void *user)
+bool Downloader::writeAt(qint64 pos, const std::byte *data, qint64 n)
 {
-    auto *t = static_cast<Transfer *>(user);
-    Downloader &d = *t->owner;
-    const qint64 bytes = qint64(size * n);
-    if (!t->checked) {
-        t->checked = true;
-        if (isHttpUrl(d.sources_[t->source].url.toUtf8()) && !d.checkResponse(*t))
-            return 0;
+    return file_.seek(pos) && file_.write(reinterpret_cast<const char *>(data), n) == n;
+}
+
+cx::Flow Downloader::onBody(Transfer &t, std::span<const std::byte> data)
+{
+    const qint64 bytes = qint64(data.size());
+    if (!t.checked) {
+        t.checked = true;
+        if (t.http && !checkResponse(t))
+            return cx::Flow::Abort;
     }
-    if (Bandwidth *bw = d.ctx_.bandwidth) {
-        if (t->credit < bytes)
-            t->credit += bw->acquire(d.ctx_.id, bytes - t->credit);
-        if (t->credit < bytes) {
-            t->paused = true;
-            t->resumeAt = Clock::now() + std::max(bw->retryAfter(d.ctx_.id), std::chrono::milliseconds(10));
-            return CURL_WRITEFUNC_PAUSE;
+    if (Bandwidth *bw = ctx_.bandwidth) {
+        if (t.credit < bytes)
+            t.credit += bw->acquire(ctx_.id, bytes - t.credit);
+        if (t.credit < bytes) {
+            t.paused = true;
+            t.resumeAt = Clock::now() + std::max(bw->retryAfter(ctx_.id), std::chrono::milliseconds(10));
+            return cx::Flow::Pause;
         }
-        t->credit -= bytes;
+        t.credit -= bytes;
     }
-    Row &row = d.rows_[t->row];
+    Row &row = rows_[t.row];
     const qint64 take = row.seg.end < 0 ? bytes : std::min(bytes, row.remaining());
     if (take > 0) {
-        if (!d.file_.seek(row.pos()) || d.file_.write(data, take) != take) {
-            t->outcome = Outcome::Disk;
-            return 0;
+        if (!writeAt(row.pos(), data.data(), take)) {
+            t.outcome = Outcome::Disk;
+            return cx::Flow::Abort;
         }
         row.seg.done += take;
-        t->window += take;
+        t.window += take;
     }
     if (row.seg.end >= 0 && row.remaining() == 0) {
-        t->outcome = Outcome::Complete;
-        return 0;   // the range shrank by a split, or the server sends more than asked
+        t.outcome = Outcome::Complete;
+        return cx::Flow::Abort;   // the range shrank by a split, or the server sends more than asked
     }
-    return size_t(bytes);
+    return cx::Flow::Continue;
 }
 
 void Downloader::resumePaused(Clock::time_point now)
@@ -146,16 +147,15 @@ void Downloader::resumePaused(Clock::time_point now)
         Transfer *t = transfers_[i].get();
         if (t->paused && t->resumeAt <= now) {
             t->paused = false;
-            curl_easy_pause(t->easy.get(), CURLPAUSE_CONT);   // may call onWrite and pause again
+            (void)t->easy.resume();   // may call onBody and pause again
         }
     }
 }
 
 void Downloader::onTransferDone(Transfer *t, CURLcode code)
 {
-    long status = 0;
-    curl_easy_getinfo(t->easy.get(), CURLINFO_RESPONSE_CODE, &status);
-    curl_multi_remove_handle(multi_, t->easy.get());
+    const long status = t->easy.responseCode().value_or(0);
+    (void)multi_->remove(t->easy);
     Row &row = rows_[t->row];
     row.seg.worker = -1;
     row.seg.speed = 0;
@@ -190,7 +190,7 @@ void Downloader::onTransferDone(Transfer *t, CURLcode code)
         } else if (source != 0) {
             dropMirror(source);
         } else {
-            fail(makeError(code, status, t->error));
+            fail(makeError(code, status, t->easy.errorText()));
         }
         break;
     }
@@ -222,7 +222,7 @@ void Downloader::dropMirror(int source)
 void Downloader::abortAll()
 {
     for (auto &t : transfers_) {
-        curl_multi_remove_handle(multi_, t->easy.get());
+        (void)multi_->remove(t->easy);
         Row &row = rows_[t->row];
         row.seg.worker = -1;
         row.seg.speed = 0;

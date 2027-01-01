@@ -1,51 +1,41 @@
 #include "Curl.h"
 
 #include <QFile>
-#include <mutex>
 
 namespace hxidm::http {
 
-void ensureCurlGlobalInit()
+cx::Headers buildHeaders(const JobOptions &opts, const QList<QByteArray> &extra)
 {
-    static std::once_flag once;
-    std::call_once(once, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-}
-
-Slist buildHeaders(const JobOptions &opts, const QList<QByteArray> &extra)
-{
-    curl_slist *list = nullptr;
+    cx::Headers list;
     for (const QByteArray &h : opts.headers)
-        list = curl_slist_append(list, h.constData());
+        list.add(std::string_view(h.constData(), size_t(h.size())));
     for (const QByteArray &h : extra)
-        list = curl_slist_append(list, h.constData());
-    return Slist(list);
+        list.add(std::string_view(h.constData(), size_t(h.size())));
+    return list;
 }
 
-void applyCommon(CURL *easy, const QByteArray &url, const JobOptions &opts, curl_slist *headers)
+void applyCommon(cx::Easy &easy, const QByteArray &url, const JobOptions &opts, cx::Headers headers)
 {
-    curl_easy_setopt(easy, CURLOPT_URL, url.constData());
-    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
-    curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 30L);
-    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, long(opts.stallSeconds));   // was 60 s: a stalled CDN connection
-                                                                                // held the file's last bytes (#24)
-    curl_easy_setopt(easy, CURLOPT_TCP_KEEPALIVE, 1L);
-    const QByteArray ua = opts.userAgent.toUtf8();
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, ua.constData());   // libcurl copies string options
+    using namespace std::chrono;
+    easy.url(url.toStdString())
+        .followRedirects(10)
+        .noSignal()
+        .failOnError(true)
+        .connectTimeout(seconds(30))
+        .lowSpeed(1, seconds(opts.stallSeconds))   // was 60 s: a stalled CDN connection held the file's last bytes (#24)
+        .tcpKeepAlive()
+        .userAgent(opts.userAgent.toStdString());
     if (!opts.proxy.isEmpty())
-        curl_easy_setopt(easy, CURLOPT_PROXY, opts.proxy.toUtf8().constData());
+        easy.proxy(opts.proxy.toStdString());
     if (!opts.caFile.isEmpty())
-        curl_easy_setopt(easy, CURLOPT_CAINFO, QFile::encodeName(opts.caFile).constData());
-    if (headers)
-        curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
+        easy.caInfo(QFile::encodeName(opts.caFile).toStdString());
+    if (!headers.empty())
+        easy.headers(std::move(headers));
 }
 
 bool isHttpUrl(const QByteArray &url)
 {
-    return url.startsWith("http://") || url.startsWith("https://");
+    return cx::isHttpUrl(std::string_view(url.constData(), size_t(url.size())));
 }
 
 Failure classify(CURLcode code, long httpStatus)
@@ -73,7 +63,7 @@ Failure classify(CURLcode code, long httpStatus)
     }
 }
 
-TaskError makeError(CURLcode code, long httpStatus, const char *detail)
+TaskError makeError(CURLcode code, long httpStatus, std::string_view detail)
 {
     TaskError e;
     e.retryable = classify(code, httpStatus) == Failure::Retryable;
@@ -83,7 +73,7 @@ TaskError makeError(CURLcode code, long httpStatus, const char *detail)
         return e;
     }
     e.kind = (code == CURLE_WRITE_ERROR) ? TaskError::Kind::Disk : TaskError::Kind::Network;
-    e.message = QString::fromUtf8(detail && *detail ? detail : curl_easy_strerror(code));
+    e.message = QString::fromStdString(detail.empty() ? cx::CurlError{code, {}}.message() : std::string(detail));
     return e;
 }
 
