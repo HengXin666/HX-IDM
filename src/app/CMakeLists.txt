@@ -44,6 +44,7 @@ target_link_libraries(hxidm_filepicker PUBLIC Qt6::Core Qt6::DBus Qt6::Qml Qt6::
 
 qt_add_executable(hxidm
     main.cpp
+    ImEnv.h ImEnv.cpp
     TrayController.h TrayController.cpp
     UiHost.h UiHost.cpp
     Screenshooter.h Screenshooter.cpp
@@ -71,6 +72,12 @@ target_link_libraries(hxidm PRIVATE hxidm_wiring hxidm_nativebridge hxidm_filepi
 hxui_link(hxidm)
 
 if(HXIDM_BUILD_TESTS)
+    # the input method environment: Wayland text-input first, the requested module as fallback, never xcb
+    qt_add_executable(tst_imenv tests/tst_imenv.cpp ImEnv.cpp)
+    target_include_directories(tst_imenv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(tst_imenv PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME imenv COMMAND tst_imenv)
+
     qt_add_executable(tst_appmodels tests/tst_appmodels.cpp)
     target_link_libraries(tst_appmodels PRIVATE hxidm_appmodels Qt6::Test)
     add_test(NAME app_models COMMAND tst_appmodels)
