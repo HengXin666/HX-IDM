@@ -88,6 +88,8 @@ JobOptions parseOptions(const TaskSpec &spec)
     const auto &opt = spec.options;
     if (opt.contains(QStringLiteral("maxConnections")))
         o.maxConnections = std::clamp(opt.value(QStringLiteral("maxConnections")).toInt(), 1, kMaxConnections);
+    if (opt.contains(QStringLiteral("stallTimeout")))
+        o.stallSeconds = std::clamp(opt.value(QStringLiteral("stallTimeout")).toInt(), 1, 600);
     if (opt.contains(QStringLiteral("maxRetries")))
         o.maxRetries = std::max(0, opt.value(QStringLiteral("maxRetries")).toInt());
     o.sha256 = opt.value(QStringLiteral("sha256")).toString().trimmed().toLower().toLatin1();

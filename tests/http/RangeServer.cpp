@@ -94,6 +94,10 @@ void RangeServer::onConnection()
             const int tickMs = rate > 0 && burstMs > 0 ? burstMs : 20;
             auto offset = std::make_shared<qint64>(first);
             const qint64 stop = first + len;
+            if (begin == stallOnceAt) {
+                stallOnceAt = -2;
+                return;   // a CDN connection that stops sending and never closes
+            }
             auto *timer = new QTimer(sock);
             QPointer<QTcpSocket> guard(sock);
             connect(timer, &QTimer::timeout, sock, [this, guard, timer, offset, stop, rate, idx, tickMs] {

@@ -201,6 +201,24 @@ private slots:
         QVERIFY2(ms < 3800, qPrintable(QString::number(ms)));   // no stealing: > 4 s for the 2 MiB at 512 KiB/s
     }
 
+    // A connection that stops sending without closing (a CDN hiccup) holds the range it had: it is dropped
+    // after stallTimeout and the range retried, instead of the file waiting a minute for its last bytes.
+    void stalledConnectionIsDroppedAndRetried()
+    {
+        RangeServer server(randomBytes(4 * 1024 * 1024, 25));
+        server.rateFor = [](qint64) { return 2 * 1024 * 1024; };
+        server.stallOnceAt = 2 * 1024 * 1024;   // the third of four ranges
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}, {QStringLiteral("stallTimeout"), 3}};
+        QElapsedTimer clock;
+        clock.start();
+        auto run = launch(spec);
+        QVERIFY2(waitEnd(*run, 30000), run->error ? qPrintable(run->error->message) : "timeout");
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        QVERIFY2(clock.elapsed() < 15000, qPrintable(QString::number(clock.elapsed())));
+    }
+
     void checksumMismatchFails()
     {
         RangeServer server(randomBytes(64 * 1024, 2));

@@ -24,6 +24,7 @@ QString sanitizeFileName(const QString &name);                    // no separato
 struct JobOptions {
     int maxConnections = 16;
     int maxRetries = 5;
+    int stallSeconds = 15;   // a connection that moves no byte this long is dropped and its range retried
     QByteArray sha256;   // lower-case hex, empty = no check
     QByteArray md5;
     QString proxy;
