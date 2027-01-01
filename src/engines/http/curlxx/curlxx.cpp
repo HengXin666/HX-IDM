@@ -297,6 +297,13 @@ Result<void> Easy::perform()
     return check(curl_easy_perform(raw()), s_->error);
 }
 
+Result<void> Easy::pauseReceive()
+{
+    if (!raw())
+        return fail(CurlError{CURLE_OUT_OF_MEMORY, {}});
+    return check(curl_easy_pause(raw(), CURLPAUSE_RECV), s_->error);
+}
+
 Result<void> Easy::resume()
 {
     if (!raw())

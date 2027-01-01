@@ -59,9 +59,9 @@ private:
         bool http = false;           // the source is http(s): check the first response
         bool sentValidator = false;
         bool checked = false;
-        bool paused = false;
+        bool paused = false;         // receive paused by the loop until resumeAt
         Clock::time_point resumeAt{};
-        qint64 credit = 0;           // bandwidth granted but not yet consumed
+        qint64 credit = 0;           // bandwidth granted but not yet consumed; < 0: a chunk taken on credit
         qint64 window = 0;           // bytes since the last tick
         Outcome outcome = Outcome::None;
         QByteArray etag, lastModified, contentRange;
@@ -80,12 +80,12 @@ private:
     void startTransfer(int row);
     void onTransferDone(Transfer *t, CURLcode code);
     cx::Flow onBody(Transfer &t, std::span<const std::byte> data);
+    void throttle(Clock::time_point now);
     static cx::Flow onHeaderLine(Transfer &t, std::string_view line);
     bool writeAt(qint64 pos, const std::byte *data, qint64 n);
     void retryRow(Row &row, int source);
     void dropMirror(int source);
     void abortAll();
-    void resumePaused(Clock::time_point now);
     int pickSource();
     bool checkResponse(Transfer &t);
     void fail(TaskError e);

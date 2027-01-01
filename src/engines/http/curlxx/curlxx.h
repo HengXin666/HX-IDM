@@ -201,7 +201,12 @@ public:
     Easy &user(void *p);
 
     Result<void> perform();
-    Result<void> resume();   // after Flow::Pause; may call the write callback at once
+    // Stops reading the socket after the data delivered so far, which the caller has taken: call it from the write
+    // callback after taking the chunk (it returns Flow::Continue) or outside libcurl. At most the rest of the
+    // current read is held back. (Flow::Pause makes libcurl keep the refused chunk and, on every resume that is
+    // refused again, another receive buffer: hundreds of MiB under a speed limit, #28.)
+    Result<void> pauseReceive();
+    Result<void> resume();   // after Flow::Pause or pauseReceive(); may call the write callback at once
 
     Result<long> responseCode() const;
     Result<std::string_view> effectiveUrl() const;   // valid until the next request on this handle

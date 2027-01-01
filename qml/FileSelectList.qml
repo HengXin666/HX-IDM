@@ -156,13 +156,14 @@ ColumnLayout {
         Layout.minimumHeight: Math.min(contentHeight, 36 * 3)
         implicitHeight: contentHeight
         clip: true
-        model: list.files
+        model: list.files.length   // a count: files is a new array on every progress update (#28)
         spacing: 2
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
         delegate: Item {
             id: fileRow
-            required property var modelData
+            required property int index
+            readonly property var modelData: list.files[index] || ({})
             width: ListView.view.width
             height: 36
             HoverHandler { id: rowHover }

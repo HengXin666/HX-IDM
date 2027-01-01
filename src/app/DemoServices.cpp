@@ -7,6 +7,8 @@
 #include <QPromise>
 #include <QTimer>
 #include <QUrlQuery>
+#include <algorithm>
+#include <functional>
 
 namespace hxidm::app {
 
@@ -54,6 +56,7 @@ QList<Resolver *> DemoRegistry::resolversFor(const QUrl &url) const
     for (auto *r : resolvers_)
         if (r->matches(url))
             out.append(r);
+    std::ranges::stable_sort(out, std::greater<>{}, [](Resolver *r) { return r->priority(); });
     return out;
 }
 

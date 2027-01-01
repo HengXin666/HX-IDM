@@ -170,7 +170,7 @@ Downloader::LoopExit Downloader::loop()
         (void)multi_->perform();
         for (const cx::Multi::Completed &done : multi_->completed())
             onTransferDone(done.user<Transfer>(), done.code);
-        resumePaused(now);
+        throttle(now);
         if (now - lastTick_ >= std::chrono::milliseconds(250))
             tick(now);
         if (transfers_.empty() && allDone(rows_) && !fatal_ && pending_ != LoopExit::Restart)

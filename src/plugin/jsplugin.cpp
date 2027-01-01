@@ -13,6 +13,7 @@ public:
     QString id() const override { return m_manifest.info.id; }
     QString name() const override { return m_manifest.info.name; }
     bool matches(const QUrl &url) const override { return m_manifest.matchesUrl(url.toString()); }
+    int priority() const override { return m_manifest.priority; }
     QFuture<ResolveResult> resolve(const QUrl &url, const QHash<QString, QString> &headers) override
     {
         return m_runtime->call(QStringLiteral("resolve"), {url.toString(), headersToJson(headers)})

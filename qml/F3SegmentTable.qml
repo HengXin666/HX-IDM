@@ -46,11 +46,11 @@ ColumnLayout {
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
 
     Repeater {
-        model: root.segments
+        model: root.segments.length   // a count: the rows stay, their values follow segments (#28)
         delegate: Item {
             id: segRow
-            required property var modelData
             required property int index
+            readonly property var modelData: root.segments[index] || ({})
             readonly property real len: Seg.segLength(modelData)
             readonly property real got: Seg.segDone(modelData)
             readonly property bool lit: root.highlight === index || hover.hovered

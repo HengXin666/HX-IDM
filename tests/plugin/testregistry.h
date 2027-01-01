@@ -25,6 +25,7 @@ public:
         QList<hxidm::Resolver *> out;
         std::copy_if(m_resolvers.begin(), m_resolvers.end(), std::back_inserter(out),
                      [&](hxidm::Resolver *r) { return r->matches(url); });
+        std::stable_sort(out.begin(), out.end(), [](auto *a, auto *b) { return a->priority() > b->priority(); });
         return out;
     }
     QList<hxidm::Accelerator *> acceleratorsFor(const hxidm::TaskSpec &spec) const override

@@ -37,6 +37,9 @@ public:
     virtual QString name() const = 0;
     virtual bool matches(const QUrl &url) const = 0;     // cheap, called on every added url
     virtual QFuture<ResolveResult> resolve(const QUrl &url, const QHash<QString, QString> &headers) = 0;
+    // Matching resolvers run in priority order (higher first, ties in registration order); the first one that
+    // returns items wins. A catch-all (a page sniffer) takes a negative one so site resolvers go before it.
+    virtual int priority() const { return 0; }
 };
 
 // Rewrites or augments a spec before it starts: extra mirrors, a faster direct link from a
@@ -132,5 +135,5 @@ public:
 } // namespace hxidm
 
 // 1.1: Plugin::upstreams / probeUpstream (vtable grew, so 1.0 libraries are skipped, not called).
-#define HxIdmPlugin_iid "org.hx.idm.Plugin/1.1"
+#define HxIdmPlugin_iid "org.hx.idm.Plugin/1.2"
 Q_DECLARE_INTERFACE(hxidm::Plugin, HxIdmPlugin_iid)

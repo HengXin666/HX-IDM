@@ -23,6 +23,7 @@ private slots:
     void addRunsToCompletion();
     void maxActivePerQueue();
     void resolverSingleItemRewrites();
+    void resolverPriorityBeatsRegistrationOrder();
     void engineSelection();
     void engineSelectionOnRequest();
     void acceleratorsByPriority();
@@ -121,6 +122,29 @@ void TstTaskManager::resolverSingleItemRewrites()
     QCOMPARE(m->task(nested)->displayName, QStringLiteral("Ep 1.mp4"));
     QCOMPARE(m->task(nested)->spec.saveDir, QStringLiteral("/tmp/Show/S1"));
     QCOMPARE(m->task(nested)->spec.fileName, QStringLiteral("Ep 1.mp4"));
+}
+
+// A catch-all resolver registered first (a page sniffer found before a site plugin) must not win (#28)
+void TstTaskManager::resolverPriorityBeatsRegistrationOrder()
+{
+    PageResolver sniffer;
+    sniffer.prio = -100;
+    sniffer.items = {ResolvedItem{"page - a.mp4", "test://cdn/wrong", 400}};
+    PageResolver site;
+    site.items = {ResolvedItem{"a.mp4", "test://cdn/right", 400}};
+    auto m = make();
+    m->registry().addResolver(&sniffer);
+    m->registry().addResolver(&site);
+    const auto order = m->registry().resolversFor(QUrl("test://page.test/share"));
+    QCOMPARE(order, (QList<Resolver *>{&site, &sniffer}));
+    const TaskId id = m->add(spec("test://page.test/share"));
+    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, id), S(Completed), 5000);
+    QCOMPARE(m->task(id)->spec.source, QStringLiteral("test://cdn/right"));
+
+    site.items.clear();   // the site resolver declines: the catch-all still gets its turn
+    const TaskId fallback = m->add(spec("test://page.test/other"));
+    QTRY_COMPARE_WITH_TIMEOUT(STATE(m, fallback), S(Completed), 5000);
+    QCOMPARE(m->task(fallback)->spec.source, QStringLiteral("test://cdn/wrong"));
 }
 
 void TstTaskManager::engineSelection()

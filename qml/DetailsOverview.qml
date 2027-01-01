@@ -17,6 +17,7 @@ Flickable {
     property bool approx: false        // the total is an estimate / lower bound: "≈", no percentage
     property real progress: 0
     property var rows: []              // F3Segments.fileRows for a multi-file task, else []
+    readonly property var activeRows: finished ? [] : rows.filter(r => r.kind === "active")
     property bool hasMap: false        // a byte-true map is drawn (TaskDetails decides, same rule as the 分段 tab)
     property bool relink: false        // the link is dead (403 / 410 / expired): offer 更换链接…
     signal actionRequested(string action)
@@ -65,9 +66,10 @@ Flickable {
         }
         // multi-file: every file with segments, each map at the true offsets inside that file
         Repeater {
-            model: view.finished ? [] : view.rows.filter(r => r.kind === "active")
+            model: view.activeRows.length   // a count: the maps stay while their values change (#28)
             delegate: ColumnLayout {
-                required property var modelData
+                required property int index
+                readonly property var modelData: view.activeRows[index] || ({})
                 Layout.fillWidth: true
                 spacing: Theme.space1
                 Text {
@@ -150,9 +152,10 @@ Flickable {
             visible: view.actions.length > 0
             spacing: Theme.space2
             Repeater {
-                model: view.actions
+                model: view.actions.length
                 Button {
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: view.actions[index] || ({})
                     size: "sm"
                     kind: modelData.suggested ? "primary" : "secondary"
                     text: modelData.label

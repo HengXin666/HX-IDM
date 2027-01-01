@@ -136,8 +136,10 @@ public:
 class PageResolver : public Resolver {
 public:
     QList<ResolvedItem> items;
+    int prio = 0;
     QString id() const override { return "page"; }
     QString name() const override { return "Page"; }
+    int priority() const override { return prio; }
     bool matches(const QUrl &u) const override { return u.host() == "page.test"; }
     QFuture<ResolveResult> resolve(const QUrl &, const QHash<QString, QString> &) override
     {

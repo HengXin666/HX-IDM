@@ -33,8 +33,12 @@ function collect(html, extensions) {
     const content = /\scontent\s*=\s*["']([^"']+)["']/i.exec(m[0]);
     if (content) push(content[1]);
   }
+  // A quoted string is a link only with a scheme or a path: a bare "clip.mp4" is a file name (a title, a label),
+  // and resolving it against the page gives a url that does not exist (#28)
   const quoted = new RegExp('["\'(]((?:https?:)?[^"\'()\\s<>]*\\.(?:' + extensions + ')(?:\\?[^"\'()\\s<>]*)?)["\')]', 'gi');
-  while ((m = quoted.exec(html))) push(m[1]);
+  while ((m = quoted.exec(html))) {
+    if (/^(https?:)?\/\/|\//i.test(m[1])) push(m[1]);
+  }
   const bare = new RegExp('https?://[^\\s"\'<>()]+\\.(?:' + extensions + ')(?:\\?[^\\s"\'<>()]*)?', 'gi');
   while ((m = bare.exec(html))) push(m[0]);
   return found;
