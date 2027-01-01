@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds dist/HX-IDM-<version>-x86_64.AppImage and dist/SHA256SUMS (CI only: .github/workflows/appimage.yml).
 # hxidm (Release) with its Qt deployed by linuxdeploy + linuxdeploy-plugin-qt (Quick, Widgets, DBus, Sql, the QML that
-# qml/ and HX-UI-Qt import, wayland/xcb/offscreen platforms), libtorrent-rasterbar, libcurl and OpenSSL as linked,
+# qml/ and HX-UI-Qt import, wayland/offscreen platforms; no xcb, the owner forbids X11, and the fcitx5 input
+# method plugin built by packaging/build-fcitx5-qt.sh), libtorrent-rasterbar, libcurl and OpenSSL as linked,
 # the example plugins in usr/bin/plugins (the app scans <applicationDirPath>/plugins), packed by appimagetool.
 # Tools are pinned and sha256-checked (same releases as HX-MiteMite).
 #
@@ -10,6 +11,8 @@
 #   BUILD_DIR, DIST_DIR    default build/appimage and dist
 #   HXIDM_APPIMAGE_TOOLS   cache dir for the downloaded tools (default $BUILD_DIR/tools)
 #   QMAKE                  qmake of the Qt to deploy (default: $QT_ROOT_DIR/bin/qmake, qmake6 or qmake)
+#   FCITX5_QT_PREFIX       an install of the fcitx5-qt plugin built against that Qt (default: build it into
+#                          $BUILD_DIR/fcitx5-qt; needs extra-cmake-modules); HXIDM_NO_FCITX=1 skips it
 #   FETCHCONTENT_SOURCE_DIR_HXUIQT  build against a local HX-UI-Qt checkout (CI: the workflow's hxui_ref)
 # shellcheck disable=SC2016  # '$ORIGIN' is for patchelf, not the shell
 set -euo pipefail
@@ -107,6 +110,33 @@ deploy_wayland_integrations() { # linuxdeploy-plugin-qt leaves out xdg-shell and
     done
 }
 
+# No X11 in the AppImage (the owner: 禁止用 X11): linuxdeploy-plugin-qt always deploys the xcb platform plugin with
+# QtGui, so it and everything only it needs are removed again. Wayland and offscreen stay
+strip_x11() {
+    local f
+    rm -f "${APPDIR}"/usr/plugins/platforms/libqxcb*.so
+    rm -rf "${APPDIR}/usr/plugins/xcbglintegrations"
+    # linuxdeploy copies each library's copyright into usr/share/doc/<package>
+    rm -rf "${APPDIR}"/usr/share/doc/libxcb* "${APPDIR}"/usr/share/doc/libx11* "${APPDIR}"/usr/share/doc/libxkbcommon-x11*
+    for f in "${APPDIR}"/usr/lib/libQt6XcbQpa.so* "${APPDIR}"/usr/lib/libxcb*.so* "${APPDIR}"/usr/lib/libX*.so* \
+        "${APPDIR}"/usr/lib/libxkbcommon-x11.so* "${APPDIR}"/usr/lib/libSM.so* "${APPDIR}"/usr/lib/libICE.so*; do
+        [[ -e "${f}" ]] && { echo "drop ${f#"${APPDIR}"/}"; rm -f "${f}"; }
+    done
+    return 0
+}
+
+# Text fields' input method: Qt's wayland plugin speaks text-input-v3 itself (hxidm asks for
+# QT_IM_MODULES="wayland;fcitx", src/app/ImEnv.h); the fcitx5 plugin, built against the bundled Qt without X11, is
+# the fallback when the compositor offers no text-input
+deploy_fcitx() {
+    local prefix="$1" plugin
+    plugin="$(find "${prefix}" -name libfcitx5platforminputcontextplugin.so -print -quit 2>/dev/null || true)"
+    [[ -n "${plugin}" ]] || die "no fcitx5 plugin in ${prefix}"
+    mkdir -p "${APPDIR}/usr/plugins/platforminputcontexts"
+    cp -L "${plugin}" "${APPDIR}/usr/plugins/platforminputcontexts/"
+    patchelf --set-rpath '$ORIGIN/../../lib' "${APPDIR}/usr/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
+}
+
 verify_appdir() {
     local f missing=0 out bad
     log "check AppDir"
@@ -114,12 +144,20 @@ verify_appdir() {
         usr/bin/plugins/quark/quark-unpack.py \
         usr/bin/plugins/generic-media-sniffer/manifest.json usr/bin/plugins/mirror-list/main.js \
         usr/lib/libQt6Quick.so.6 usr/lib/libQt6DBus.so.6 usr/lib/libQt6HttpServer.so.6 usr/lib/libQt6WebSockets.so.6 \
-        usr/lib/libQt6WaylandClient.so.6 usr/plugins/platforms/libqoffscreen.so usr/plugins/platforms/libqxcb.so \
+        usr/lib/libQt6WaylandClient.so.6 usr/plugins/platforms/libqoffscreen.so \
         usr/plugins/sqldrivers/libqsqlite.so usr/plugins/wayland-shell-integration/libxdg-shell.so \
         usr/qml/QtQuick/Controls/Basic usr/qml/QtQuick/Layouts usr/qml/QtQuick/Shapes usr/qml/QtQuick/Effects usr/qml/QtQuick/Dialogs \
         usr/share/applications/hx-idm.desktop usr/share/icons/hicolor/scalable/apps/hx-idm.svg; do
         if [[ ! -e "${APPDIR}/${f}" ]]; then echo "missing: ${f}" >&2; missing=1; fi
     done
+    compgen -G "${APPDIR}/usr/plugins/platforms/libqwayland*.so" >/dev/null \
+        || { echo "missing: usr/plugins/platforms/libqwayland*.so" >&2; missing=1; }
+    bad="$(find "${APPDIR}/usr/lib" "${APPDIR}/usr/plugins" \( -name 'libqxcb*' -o -name 'libQt6XcbQpa*' -o -name 'libxcb*' \
+        -o -name 'libX11*' -o -path '*xcbglintegrations*' \) -print)"
+    [[ -z "${bad}" ]] || { echo "X11 left in the AppDir:" >&2; echo "${bad}" >&2; missing=1; }
+    if [[ "${HXIDM_NO_FCITX:-0}" != 1 && ! -e "${APPDIR}/usr/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so" ]]; then
+        echo "missing: usr/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so" >&2; missing=1
+    fi
     compgen -G "${APPDIR}/usr/lib/libtorrent-rasterbar.so*" >/dev/null || { echo "missing: libtorrent-rasterbar" >&2; missing=1; }
     compgen -G "${APPDIR}/usr/lib/libcurl.so*" >/dev/null || { echo "missing: libcurl" >&2; missing=1; }
     bad="$(grep -cE '^(Plugins|Qml2Imports|QmlImports)' "${APPDIR}/usr/bin/qt.conf" || true)"
@@ -167,7 +205,7 @@ main() {
 
     log "linuxdeploy (Qt plugins, QML from qml/ and HX-UI-Qt, libtorrent / curl / OpenSSL)"
     local platforms="" hxui_qml p
-    for p in libqwayland.so libqwayland-egl.so libqwayland-generic.so libqxcb.so libqoffscreen.so; do
+    for p in libqwayland.so libqwayland-egl.so libqwayland-generic.so libqoffscreen.so; do
         if [[ -f "${plugdir}/platforms/${p}" ]]; then platforms="${platforms:+${platforms};}${p}"; fi
     done
     hxui_qml="${FETCHCONTENT_SOURCE_DIR_HXUIQT:-${build}/_deps/hxuiqt-src}/src/qml"
@@ -194,6 +232,14 @@ main() {
     # HX-IDM's C++ plugins live in usr/bin/plugins: resolve Qt from usr/lib
     find "${APPDIR}/usr/bin/plugins" -maxdepth 1 -name '*.so' -exec patchelf --set-rpath '$ORIGIN/../../lib' {} +
     deploy_wayland_integrations "${plugdir}" "${qt_libs}"
+    strip_x11
+    if [[ "${HXIDM_NO_FCITX:-0}" != 1 ]]; then
+        local fcitx_prefix="${FCITX5_QT_PREFIX:-${BUILD_DIR}/fcitx5-qt}"
+        if [[ -z "$(find "${fcitx_prefix}" -name libfcitx5platforminputcontextplugin.so -print -quit 2>/dev/null)" ]]; then
+            QMAKE="${qmake}" "${HERE}/build-fcitx5-qt.sh" "${fcitx_prefix}"
+        fi
+        deploy_fcitx "${fcitx_prefix}"
+    fi
     stage_png_icons
     rm -f "${APPDIR}/.DirIcon"
     cp "${APPDIR}/usr/share/icons/hicolor/256x256/apps/hx-idm.png" "${APPDIR}/.DirIcon"

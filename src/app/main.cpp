@@ -11,6 +11,7 @@
 //                                         hands downloads to the running app (started hidden when none runs),
 //                                         the REST API (api/port, api/token) only as a fallback
 #include "AppController.h"
+#include "ImEnv.h"
 #include "DemoTaskManager.h"
 #include "NativeBridge.h"
 #include "Screenshooter.h"
@@ -146,7 +147,13 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    // text fields get the compositor's input method over Wayland text-input (fcitx plugin as fallback), never X11
+    const hxidm::ImEnvDecision ime = hxidm::applyImEnvironment();
     QApplication app(argc, argv);
+    // the platform is chosen: downloads' "open" commands pick their own
+    for (const auto &[name, value] : ime.set)
+        if (name == "QT_QPA_PLATFORM")
+            qunsetenv(name.constData());
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     QGuiApplication::setDesktopFileName(QStringLiteral("hx-idm"));   // Wayland maps the window to hx-idm.desktop's icon
     QIcon appIcon;
