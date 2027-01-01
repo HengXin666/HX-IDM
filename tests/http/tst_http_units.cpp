@@ -35,6 +35,15 @@ private slots:
         QCOMPARE(sanitizeFileName(QStringLiteral("a:b?.txt")), QStringLiteral("a_b_.txt"));
     }
 
+    void connectionDefaults()
+    {
+        QCOMPARE(parseOptions(TaskSpec{}).maxConnections, 16);   // aria2 -x16 level (#24)
+        TaskSpec many;
+        many.options = {{QStringLiteral("maxConnections"), 64}};
+        QCOMPARE(parseOptions(many).maxConnections, 32);
+        QCOMPARE(kMaxConnections, 32);
+    }
+
     void initialTableUsesMiBAndConnections()
     {
         QCOMPARE(initialTable(3 * 1024 * 1024, true, 8).size(), size_t(3));

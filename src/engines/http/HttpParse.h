@@ -22,7 +22,7 @@ QString fileNameFromUrl(const QUrl &url);                         // empty if no
 QString sanitizeFileName(const QString &name);                    // no separators, never empty
 
 struct JobOptions {
-    int maxConnections = 8;
+    int maxConnections = 16;
     int maxRetries = 5;
     QByteArray sha256;   // lower-case hex, empty = no check
     QByteArray md5;

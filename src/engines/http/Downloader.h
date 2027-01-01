@@ -18,7 +18,7 @@ namespace hxidm::http {
 
 struct Shared {
     std::atomic<bool> stop{false};
-    std::atomic<int> maxConnections{8};
+    std::atomic<int> maxConnections{16};
     std::mutex mutex;                 // guards everything below
     CURLM *multi = nullptr;           // for curl_multi_wakeup from the Job's thread
     TaskProgress progress;

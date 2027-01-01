@@ -20,7 +20,7 @@ const QVariantMap &AppSettings::defaults()
         {QStringLiteral("general/pasteOnNew"), true},         // new-download dialog takes the clipboard's links
         {QStringLiteral("island/enabled"), true},             // HX-Island: show transfers on the island
         {QStringLiteral("island/notifyOnComplete"), true},
-        {QStringLiteral("download/connections"), 8},
+        {QStringLiteral("download/connections"), 16},   // aria2 -x16 level: per-connection CDN limits (#24)
         {QStringLiteral("download/dir"), QDir::homePath() + QStringLiteral("/Downloads")},
         {QStringLiteral("download/limitDown"), 0},       // KiB/s, 0 = unlimited
         {QStringLiteral("download/limitUp"), 0},
