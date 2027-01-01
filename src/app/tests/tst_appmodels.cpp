@@ -307,6 +307,50 @@ private slots:
         QCOMPARE(segs[2].toMap().value("taskBegin").toDouble(), 100.0);
     }
 
+    // A progress tick of a running multi-file share (#26): dataChanged names only the roles that moved (plus
+    // DisplayRole for the proxy), and the list roles are built once per change: QML reads the whole role on every
+    // files[i] / segments[i], so a rebuild per read made the row O(segments²) per tick (1.5 cores at 30 MiB/s).
+    void progressTickIsNarrowAndListsAreShared()
+    {
+        DemoTaskManager tm;
+        tm.setRunning(false);
+        roomy(tm);
+        TaskListModel model(&tm);
+        const qulonglong id = model.idOfName(QStringLiteral("操作系统课程"));
+        const int row = model.rowOf(TaskId{id});
+        QVERIFY(row >= 0);
+        const QModelIndex i = model.index(row);
+        const QList<int> lists = {TaskListModel::FilesRole, TaskListModel::SegmentsRole,
+                                  TaskListModel::SegmentsLevelsRole, TaskListModel::MapPartsRole};
+        for (int role : lists) {
+            const QVariantList a = i.data(role).toList(), b = i.data(role).toList();
+            QVERIFY2(!a.isEmpty(), qPrintable(QString::number(role)));
+            QCOMPARE(a.constData(), b.constData());   // one build, shared by every read
+        }
+        const QVariantList segsBefore = i.data(TaskListModel::SegmentsRole).toList();
+
+        QSignalSpy spy(&model, &QAbstractItemModel::dataChanged);
+        tm.advance(0.25);
+        QList<int> roles;
+        for (const auto &args : spy)
+            if (args.at(0).toModelIndex().row() == row)
+                roles += args.at(2).value<QList<int>>();
+        QVERIFY(roles.contains(TaskListModel::DoneRole));
+        QVERIFY(roles.contains(Qt::DisplayRole));
+        for (int quiet : {TaskListModel::NameRole, TaskListModel::SourceRole, TaskListModel::EngineRole,
+                          TaskListModel::CategoryRole, TaskListModel::FileCountRole, TaskListModel::CreatedRole})
+            QVERIFY2(!roles.contains(quiet), qPrintable(QString::number(quiet)));
+        // a role that changed is rebuilt from the new snapshot; every cached list equals a fresh build
+        if (roles.contains(TaskListModel::SegmentsRole))
+            QVERIFY(i.data(TaskListModel::SegmentsRole).toList().constData() != segsBefore.constData());
+        for (int role : lists)
+            QCOMPARE(i.data(role), TaskListModel::roleValue(*model.snapshotAt(row), role));
+
+        // nothing changed: no dataChanged at all
+        spy.clear();
+        QCOMPARE(TaskListModel::changedRoles(*model.snapshotAt(row), *model.snapshotAt(row)), QList<int>());
+    }
+
     void sortKeys()
     {
         QTemporaryDir dir;

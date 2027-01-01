@@ -13,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <span>
 
 namespace hxidm::http {
 
@@ -20,7 +22,7 @@ struct Shared {
     std::atomic<bool> stop{false};
     std::atomic<int> maxConnections{16};
     std::mutex mutex;                 // guards everything below
-    CURLM *multi = nullptr;           // for curl_multi_wakeup from the Job's thread
+    curlxx::Multi::Waker waker;       // wakes the worker's poll from the Job's thread
     TaskProgress progress;
     QByteArray state;                 // last serialized ResumeState
     QString tempPath;
@@ -53,9 +55,8 @@ private:
         Downloader *owner = nullptr;
         int row = -1;
         int source = 0;
-        Slist headers;               // declared before easy: freed after it
-        Easy easy;
-        char error[CURL_ERROR_SIZE] = {};
+        cx::Easy easy;               // owns its headers, callbacks and error buffer
+        bool http = false;           // the source is http(s): check the first response
         bool sentValidator = false;
         bool checked = false;
         bool paused = false;
@@ -78,6 +79,9 @@ private:
 
     void startTransfer(int row);
     void onTransferDone(Transfer *t, CURLcode code);
+    cx::Flow onBody(Transfer &t, std::span<const std::byte> data);
+    static cx::Flow onHeaderLine(Transfer &t, std::string_view line);
+    bool writeAt(qint64 pos, const std::byte *data, qint64 n);
     void retryRow(Row &row, int source);
     void dropMirror(int source);
     void abortAll();
@@ -85,9 +89,6 @@ private:
     int pickSource();
     bool checkResponse(Transfer &t);
     void fail(TaskError e);
-
-    static size_t onWrite(char *data, size_t size, size_t n, void *user);
-    static size_t onHeader(char *data, size_t size, size_t n, void *user);
 
     JobContext ctx_;
     JobOptions opts_;
@@ -101,7 +102,7 @@ private:
     Table rows_;
     SchedulerConfig cfg_;
     QFile file_;
-    CURLM *multi_ = nullptr;
+    std::optional<cx::Multi> multi_;   // declared before transfers_: its handles go first
     std::vector<std::unique_ptr<Transfer>> transfers_;
     std::optional<TaskError> fatal_;
     LoopExit pending_ = LoopExit::Done;   // Restart requested by a transfer outcome

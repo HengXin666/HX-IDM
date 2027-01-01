@@ -104,6 +104,13 @@ if(HXIDM_BUILD_TESTS)
         target_compile_definitions(tst_pluginform PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
         add_test(NAME app_plugin_form COMMAND tst_pluginform)
         set_tests_properties(app_plugin_form PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+        # qml/Fmt.js and qml/F3Segments.js: byte maps of a multi-file row, element reads per tick (#26)
+        qt_add_executable(tst_qmlfmt tests/tst_qmlfmt.cpp)
+        target_link_libraries(tst_qmlfmt PRIVATE Qt6::QuickTest Qt6::Quick)
+        target_compile_definitions(tst_qmlfmt PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/qmlfmt")
+        add_test(NAME app_qml_fmt COMMAND tst_qmlfmt)
+        set_tests_properties(app_qml_fmt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endif()
 
     qt_add_executable(tst_singleinstance tests/tst_singleinstance.cpp)

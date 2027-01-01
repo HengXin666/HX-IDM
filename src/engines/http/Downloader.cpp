@@ -11,14 +11,12 @@ void Shared::requestStop()
 {
     stop = true;
     std::lock_guard lock(mutex);
-    if (multi)
-        curl_multi_wakeup(multi);
+    waker.wake();
 }
 
 Downloader::Downloader(const JobContext &ctx, JobOptions opts, QByteArray resumeBlob, Shared &shared, Callbacks cb)
     : ctx_(ctx), opts_(std::move(opts)), resumeBlob_(std::move(resumeBlob)), shared_(shared), cb_(std::move(cb))
 {
-    ensureCurlGlobalInit();
 }
 
 Downloader::~Downloader()
@@ -26,22 +24,20 @@ Downloader::~Downloader()
     abortAll();
     {
         std::lock_guard lock(shared_.mutex);
-        shared_.multi = nullptr;
+        shared_.waker = {};
     }
-    if (multi_)
-        curl_multi_cleanup(multi_);
 }
 
 void Downloader::run()
 {
-    multi_ = curl_multi_init();
-    // One TCP connection per running segment (#24). libcurl >= 7.62 multiplexes every transfer to a host onto
-    // one HTTP/2 connection; a CDN that limits each connection then gives N segments the speed of one, and
-    // the bytes a truncated (split) stream had in flight are thrown away on that shared connection.
-    curl_multi_setopt(multi_, CURLMOPT_PIPELINING, long(CURLPIPE_NOTHING));
+    // One TCP connection per running segment (#24): see curlxx::SegmentPolicy.
+    auto multi = cx::SegmentPolicy::multi();
+    if (!multi)
+        return cb_.failed(makeError(multi.error(), 0));
+    multi_.emplace(std::move(*multi));
     {
         std::lock_guard lock(shared_.mutex);
-        shared_.multi = multi_;
+        shared_.waker = multi_->waker();
     }
     cb_.state(TaskState::Resolving);
     bool fresh = resumeBlob_.isEmpty();
@@ -171,22 +167,15 @@ Downloader::LoopExit Downloader::loop()
         cfg_.canSplit = remote_.ranges;
         for (int i : schedule(rows_, cfg_, now))
             startTransfer(i);
-        int running = 0;
-        curl_multi_perform(multi_, &running);
-        int left = 0;
-        while (CURLMsg *msg = curl_multi_info_read(multi_, &left)) {
-            if (msg->msg != CURLMSG_DONE)
-                continue;
-            Transfer *t = nullptr;
-            curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &t);
-            onTransferDone(t, msg->data.result);
-        }
+        (void)multi_->perform();
+        for (const cx::Multi::Completed &done : multi_->completed())
+            onTransferDone(done.user<Transfer>(), done.code);
         resumePaused(now);
         if (now - lastTick_ >= std::chrono::milliseconds(250))
             tick(now);
         if (transfers_.empty() && allDone(rows_) && !fatal_ && pending_ != LoopExit::Restart)
             return LoopExit::Done;
-        curl_multi_poll(multi_, nullptr, 0, 50, nullptr);
+        (void)multi_->poll(std::chrono::milliseconds(50));
     }
 }
 

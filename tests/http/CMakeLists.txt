@@ -25,3 +25,16 @@ endif()
 target_compile_definitions(tst_http_tls PRIVATE HXIDM_TEST_TLS_DIR="${HXIDM_TEST_TLS_DIR}")
 add_test(NAME http_tls COMMAND tst_http_tls)
 set_tests_properties(http_tls PROPERTIES TIMEOUT 180)
+
+qt_add_executable(tst_curlxx tst_curlxx.cpp RangeServer.h RangeServer.cpp)
+find_package(OpenSSL REQUIRED COMPONENTS SSL)
+find_package(CURL REQUIRED)
+target_link_libraries(tst_curlxx PRIVATE hxidm_http CURL::libcurl OpenSSL::SSL Qt6::Test Qt6::Network)
+set_target_properties(tst_curlxx PROPERTIES CXX_STANDARD ${HXIDM_CURLXX_CXX_STANDARD})   # same Result as hxidm_http
+target_compile_definitions(tst_curlxx PRIVATE HXIDM_TEST_TLS_DIR="${HXIDM_TEST_TLS_DIR}"
+                                              HXIDM_TEST_OPENSSL="${HXIDM_OPENSSL}")
+add_test(NAME http_curlxx COMMAND tst_curlxx)
+set_tests_properties(http_curlxx PROPERTIES TIMEOUT 60)
+
+add_test(NAME http_curl_confined COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}/src
+                                         -P ${CMAKE_CURRENT_SOURCE_DIR}/curl_confined.cmake)
