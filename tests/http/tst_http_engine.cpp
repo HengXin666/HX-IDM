@@ -174,6 +174,33 @@ private slots:
         QVERIFY2(median > 600 * 1024 && median < 1600 * 1024, qPrintable(QString::number(median)));
     }
 
+    // Uneven connections (one at half speed, not slow enough to be rescued): a connection that finishes its
+    // range takes half of the largest remaining one, so every connection stays busy to the end (IDM-style).
+    void finishedConnectionsStealWorkToTheEnd()
+    {
+        RangeServer server(randomBytes(8 * 1024 * 1024, 24));
+        server.rateFor = [](qint64 begin) { return begin == 0 ? 512 * 1024 : 1024 * 1024; };
+        QTemporaryDir dir;
+        TaskSpec spec{.source = server.url(), .saveDir = dir.path()};
+        spec.options = {{QStringLiteral("maxConnections"), 4}};
+        QElapsedTimer clock;
+        clock.start();
+        auto run = launch(spec);
+        QVERIFY(QTest::qWaitFor([&] { return run->job->progress().connections == 4; }, 10000));
+        int fewest = 4;
+        while (!run->done && !run->error && run->job->progress().done < 7 * 1024 * 1024) {
+            fewest = std::min(fewest, int(run->job->progress().connections));
+            QTest::qWait(20);
+        }
+        QVERIFY2(waitEnd(*run), run->error ? qPrintable(run->error->message) : "timeout");
+        const qint64 ms = clock.elapsed();
+        qInfo("4 connections (one at half speed), 8 MiB: %lld ms, fewest busy connections before the last MiB: %d",
+              ms, fewest);
+        QCOMPARE(sha256(readFile(dir.filePath(QStringLiteral("file.bin")))), sha256(server.body));
+        QVERIFY2(fewest >= 3, qPrintable(QString::number(fewest)));
+        QVERIFY2(ms < 3800, qPrintable(QString::number(ms)));   // no stealing: > 4 s for the 2 MiB at 512 KiB/s
+    }
+
     void checksumMismatchFails()
     {
         RangeServer server(randomBytes(64 * 1024, 2));
