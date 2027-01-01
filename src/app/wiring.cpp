@@ -18,10 +18,28 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QLoggingCategory>
+#include <QSet>
 
 Q_LOGGING_CATEGORY(lcWiring, "hxidm.app.wiring")
 
 namespace hxidm::app {
+
+namespace {
+// One record per plugin id: the copy that runs. A copy in a later search dir (the AppImage's bundled one behind
+// the user's own) is a duplicate that never runs, and its enabled = false must not stand for the plugin (#28)
+QList<plugin::PluginRecord> shownPlugins(const plugin::PluginHost &host)
+{
+    QList<plugin::PluginRecord> out;
+    QSet<QString> seen;
+    for (const auto &p : host.plugins()) {
+        if (p.error.startsWith(QLatin1String("duplicate plugin id")) || seen.contains(p.info.id))
+            continue;
+        seen.insert(p.info.id);
+        out.append(p);
+    }
+    return out;
+}
+} // namespace
 
 // Members are declared in construction order and destroyed in reverse: the API server, RSS and the plugin host go
 // before the TaskManager (its Registry holds the host's proxies), hooks and engines after it (jobs and the
@@ -185,7 +203,8 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
     }
     d.plugins = std::make_unique<plugin::PluginHost>(d.core->registry(), dirs, *d.pluginStore);
     d.plugins->loadAll();
-    for (const auto &p : d.plugins->plugins())   // the 插件 page shows what the host actually did
+    // The 插件 page shows what the host actually did; the host's own state is in the database, these keys mirror it
+    for (const auto &p : shownPlugins(*d.plugins))
         settings->setValue(QStringLiteral("plugins/%1/enabled").arg(p.info.id), p.enabled);
     connect(d.plugins.get(), &plugin::PluginHost::pluginsChanged, rt.get(), &AppRuntime::pluginsChanged);
     d.upstreams = std::make_unique<plugin::UpstreamMonitor>(*d.plugins);
@@ -228,7 +247,7 @@ AppPluginHost AppRuntime::pluginHost()
     if (d->demo)
         return demoPluginHost();
     AppPluginHost host;
-    for (const auto &p : d->plugins->plugins()) {
+    for (const auto &p : shownPlugins(*d->plugins)) {
         host.plugins.append(p.info);
         host.details.insert(p.info.id, {{QStringLiteral("runtime"), p.kind == plugin::PluginKind::Cpp ? QStringLiteral("cpp")
                                                                                                     : QStringLiteral("js")},

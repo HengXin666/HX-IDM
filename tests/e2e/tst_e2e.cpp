@@ -85,6 +85,7 @@ private slots:
     void btMagnetUntickWhileDownloadingThenSeeding();
     void jsResolverPluginToHttp();
     void restAddDownloadsThroughCore();
+    void duplicatePluginKeepsEnabledFlag();
 };
 
 void TestE2e::httpSegmentsPauseRestartResume()
@@ -238,6 +239,34 @@ void TestE2e::restAddDownloadsThroughCore()
     QCOMPARE(fileSha256(QDir(snap.spec.saveDir).filePath(QStringLiteral("rest.bin"))), sha256(body));
     settings->setValue(QStringLiteral("api/enabled"), false);   // the settings page turns the server off live
     QCOMPARE(rt->apiPort(), quint16(0));
+}
+
+// The AppImage bundles the plugins and a user keeps a copy of one in <AppData>/plugins: the bundled copy is a
+// duplicate that never runs, and must not write enabled=false over the one that does (#28)
+void TestE2e::duplicatePluginKeepsEnabledFlag()
+{
+    QTemporaryDir dir;
+    const QString user = dir.filePath(QStringLiteral("user-plugins/qq-flash-transfer"));
+    QVERIFY(QDir().mkpath(user));
+    for (const char *f : {"manifest.json", "main.js"})
+        QVERIFY(QFile::copy(QStringLiteral(HXIDM_BUILT_PLUGINS "/qq-flash-transfer/") + QLatin1String(f),
+                            user + QLatin1Char('/') + QLatin1String(f)));
+    auto settings = appSettings(dir);
+    auto rt = app::AppRuntime::create({.dataDir = dir.filePath(QStringLiteral("data")),
+                                       .pluginDirs = {dir.filePath(QStringLiteral("user-plugins")),
+                                                      QStringLiteral(HXIDM_BUILT_PLUGINS)}}, settings.get());
+    const app::AppPluginHost host = rt->pluginHost();
+    int copies = 0;
+    for (const auto &p : host.plugins) {
+        if (p.id == QLatin1String("hx.qq-flash-transfer"))
+            ++copies;
+    }
+    QCOMPARE(copies, 1);   // the 插件 page lists the copy that runs, with its folder and no error
+    const QVariantMap qq = host.details.value(QStringLiteral("hx.qq-flash-transfer"));
+    QCOMPARE(qq.value(QStringLiteral("path")).toString(), user);
+    QCOMPARE(qq.value(QStringLiteral("error")).toString(), QString());
+    QCOMPARE(settings->value(QStringLiteral("plugins/hx.qq-flash-transfer/enabled")).toBool(), true);
+    QCOMPARE(settings->value(QStringLiteral("plugins/hx.generic-media-sniffer/enabled")).toBool(), true);
 }
 
 QTEST_MAIN(TestE2e)
