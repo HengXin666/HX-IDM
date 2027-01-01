@@ -88,6 +88,10 @@ public:
     QStringList schemes() const override { return m_schemes; }
     int score(const TaskSpec &spec) const override;
     std::unique_ptr<Job> createJob(const JobContext &ctx) override;
+    QFuture<SourceInfo> inspect(const TaskSpec &spec) override;
+    QList<TaskAction> actions(const TaskSnapshot &task) const override;
+    QFuture<TaskActionResult> runAction(const TaskSnapshot &task, const QString &actionId,
+                                        const QVariantMap &args) override;
 
 private:
     QString m_id;

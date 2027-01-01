@@ -80,6 +80,7 @@ QVariant TaskListModel::roleValue(const TaskSnapshot &t, int role)
     case MirrorsRole: return t.spec.mirrors;
     case TrackersRole: return trackersOf(t.spec.source);
     case CreatedRole: return t.createdAt;
+    case StageRole: return p.stage;
     }
     return {};
 }
@@ -92,7 +93,8 @@ QHash<int, QByteArray> TaskListModel::roleNames() const
             {SeriesRole, "series"}, {ErrorRole, "error"}, {SegmentsLevelsRole, "segmentsLevels"},
             {MapPartsRole, "mapParts"}, {FilesRole, "files"}, {SegmentsRole, "segments"},
             {CategoryRole, "category"}, {SourceRole, "source"}, {SaveDirRole, "saveDir"},
-            {MirrorsRole, "mirrors"}, {TrackersRole, "trackers"}, {CreatedRole, "createdAt"}};
+            {MirrorsRole, "mirrors"}, {TrackersRole, "trackers"}, {CreatedRole, "createdAt"},
+            {StageRole, "stage"}};
 }
 
 const TaskSnapshot *TaskListModel::snapshotAt(int row) const

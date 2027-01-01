@@ -63,6 +63,18 @@ from them exactly and still charges moved bytes to the buckets so http and bt sh
 - Pipeline on `TaskManager::add`: resolvers matching the url → (maybe a selection) → accelerators by priority → engine.
 - Per-plugin settings persisted in Store, rendered from `settingsSchema` on the settings page. Enable/disable at runtime.
 - Examples in `plugins/`: `example-resolver` (JS, generic page media sniffer), `example-accelerator` (JS, mirror list), `example-cpp` (C++ hook).
+- Site engines (netdisk shares that need several authed calls, side effects and cleanup) are C++ plugins providing an
+  `Engine`. Contract pieces for them (all optional, defaults keep other engines unchanged):
+  - `JobContext::registry`: a composite job hands each payload file to another engine (`spec.engine = "http"`) as a child
+    `Job` it owns, so the bytes still go through the segmented http engine, the task's bandwidth and resume.
+  - `TaskProgress::stage`: the step running now ("转存", "下载 2/5"), shown on the task row and in details.
+  - `Engine::inspect(spec) -> SourceInfo`: side-effect-free preview (title, size, file count, `needsPasscode`, `needsLogin`)
+    for the new-download dialog when no resolver matches.
+  - `Engine::actions(snapshot)` / `runAction(snapshot, id, args)`: commands on one task (`TaskAction` with text `fields`;
+    `suggested` lets the UI open it unasked; `TaskActionResult::restart` makes the caller `TaskManager::start` the task).
+    The app lists them in the details pane (`AppController::taskActions`) and opens a suggested one when a task fails.
+  - A plugin module carries its own copy of the contract moc (`hxidm_contract_moc` is built PIC for that).
+  - Example: `plugins/quark` (夸克网盘分享: save → link → download → clean only the saved fids), docs/plugins/quark.md.
 
 ## 5. Core (src/core, owner W3)
 
@@ -113,7 +125,8 @@ HX-UI-Qt via FetchContent pinned tag. Targets: one static lib per module (`hxidm
 
 ## 10. Deferred contract proposals
 
-Accepted and applied: `Job::addMirror` (W2 #3, W3 #2), `Bandwidth::globalLimit/taskLimit` (W2 #1, W7 #2),
+Accepted and applied: q1 site-engine pieces (`JobContext::registry`, `TaskProgress::stage`, `Engine::inspect` /
+`actions` / `runAction`, §4), `Job::addMirror` (W2 #3, W3 #2), `Bandwidth::globalLimit/taskLimit` (W2 #1, W7 #2),
 finished → Seeding order (W2 #2), selection via `setFileWanted` (W8 #1), `stateName` (W3 #1, W7 #4, W8 #2).
 Deferred, as written in `docs/proposals/`:
 - W3 #3: `Bandwidth::acquireUpload` on the interface (upload stays libtorrent-shaped).

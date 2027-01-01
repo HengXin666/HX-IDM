@@ -19,6 +19,7 @@
 | `mirror-list` | JS accelerator | 按 `{from 正则, to 模板}` 规则生成镜像地址, 追加到下载源 |
 | `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
+| `quark` | C++ engine + hook | 夸克网盘分享: 转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
 
 ## 脚本插件
 
@@ -143,6 +144,11 @@ target_link_libraries(my_plugin PRIVATE Qt6::Core)
 ```
 
 把生成的库放进任一搜索目录即可. 参考 `hello-hook/`.
+
+要多步带登录的请求、副作用和收尾 (网盘分享) 时写一个 `Engine`: `createJob` 返回自己的 `Job`, 需要下载字节时用
+`JobContext::registry->engineFor(spec)` (spec.engine = "http") 建子 Job; 进度里填 `TaskProgress::stage`; 可选实现
+`inspect` (新建对话框预览) 和 `actions` / `runAction` (任务操作按钮). 插件模块要链接 `hxidm::contract` (含 Job 的 moc)
+和自己的源码, 不要链接宿主的模块库. 参考 `quark/` (CMake 在本目录 `CMakeLists.txt`).
 
 注意:
 - 必须用与程序相同的 Qt 版本和编译器构建.

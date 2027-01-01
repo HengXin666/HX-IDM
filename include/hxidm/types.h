@@ -84,6 +84,7 @@ struct TaskProgress {
     qint32 seeds = 0;
     QList<Segment> segments;  // HTTP only
     ProgressMap map;          // all protocols, for the segment/piece bar
+    QString stage;            // composite jobs: the step running now ("转存", "取直链", "下载 2/5"); empty otherwise
 };
 
 struct TaskError {

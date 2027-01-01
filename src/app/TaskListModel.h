@@ -18,7 +18,7 @@ public:
         IdRole = Qt::UserRole + 1, NameRole, StateRole, TotalRole, DoneRole, ProgressRole, DownSpeedRole,
         UpSpeedRole, EtaRole, ConnectionsRole, SeedsRole, EngineRole, QueueRole, SeriesRole, ErrorRole,
         SegmentsLevelsRole, MapPartsRole, FilesRole, SegmentsRole, CategoryRole, SourceRole, SaveDirRole,
-        MirrorsRole, TrackersRole, CreatedRole,
+        MirrorsRole, TrackersRole, CreatedRole, StageRole,
     };
     Q_ENUM(Role)
 

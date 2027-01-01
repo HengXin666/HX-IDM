@@ -12,6 +12,7 @@
 #include "TaskListModel.h"
 
 #include <QTimer>
+#include <functional>
 
 namespace hxidm::app {
 
@@ -72,6 +73,15 @@ public:
     Q_INVOKABLE void setQueue(const QString &name, int maxActive, const QString &startCron, const QString &stopCron);
     Q_INVOKABLE QStringList taskLog(qulonglong id) const;
 
+    // Site plugins (AppControllerActions.cpp). A share blob pasted or copied becomes its links; a preview line that
+    // needs an extraction code says needsPasscode, and withPasscode puts the code on those lines before add().
+    Q_INVOKABLE QString normalizeLinks(const QString &text) const;
+    Q_INVOKABLE QString withPasscode(const QString &batch, const QString &passcode, const QStringList &sources) const;
+    // [{ id, label, hint, suggested, fields: [{ key, title, value, secret }] }] the task's engine offers now.
+    Q_INVOKABLE QVariantList taskActions(qulonglong id) const;
+    // Runs one; answers with taskActionDone and restarts the task when the action asks for it.
+    Q_INVOKABLE void runTaskAction(qulonglong id, const QString &actionId, const QVariantMap &args);
+
     Q_INVOKABLE QVariant setting(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
 
@@ -91,6 +101,8 @@ signals:
     void taskFinished(const QString &name, bool ok, const QString &message);
     void logChanged(qulonglong id);
     void settingChanged(const QString &key, const QVariant &value);
+    void taskActionDone(qulonglong id, const QString &actionId, bool ok, const QString &message);
+    void actionSuggested(qulonglong id, const QVariantMap &action);   // a failed task that only needs an answer
 
 private:
     void applySetting(const QString &key, const QVariant &value);
@@ -98,6 +110,9 @@ private:
     void log(TaskId id, const QString &line);
     void onClipboard();
     void updateSampler();
+    Engine *engineOf(const TaskSnapshot &t) const;
+    void inspectLine(const QString &source, bool hasOutName, std::function<void(QVariantMap)> done);
+    void suggestAction(TaskId id);
 
     TaskManager *tm_;
     AppSettings *settings_;
