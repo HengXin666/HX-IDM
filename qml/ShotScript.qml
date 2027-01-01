@@ -33,6 +33,10 @@ QtObject {
         { file: "dialog-new-torrent", dialog: "new", wait: 900,
           text: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel.2010.1080p" },
         { file: "dialog-new-netdisk", dialog: "new", wait: 900, text: "https://pan.example.com/s/1AbCdEf?pwd=x9k2" },
+        { file: "dialog-new-multi", dialog: "new", wait: 900,
+          text: "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel.2010.1080p\n"
+                + "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big.Buck.Bunny.2008\n"
+                + "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&dn=Cosmos.Laundromat.2015" },
         { file: "dialog-select-files", task: "debian-12.8.0-amd64-DVD", dialog: "select" },
         { file: "dialog-remove", task: "qt-everywhere-src-6.8.2.tar.xz", dialog: "remove" },
         { file: "dialog-mirror", task: "ubuntu-24.04.1-desktop-amd64.iso", dialog: "mirror" },

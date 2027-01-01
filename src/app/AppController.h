@@ -57,8 +57,10 @@ public:
     QList<TaskSnapshot> snapshots() const { return tm_->tasks(); }
     QString linkOnClipboard() const;   // the clipboard text when it is a link, else empty
 
-    // One task per non-empty line ("url" or "url out=name"); returns the new ids. options.wantedIndices (torrent
-    // file indices picked in the preview) answers the task's file selection as soon as it asks for one.
+    // One task per non-empty line ("url" or "url out=name"); returns the new ids. options.wantedByLine is a list in
+    // line order (non-empty, non-comment lines, as preview orders them): for a line the preview showed as multi-file,
+    // the file indices to download (all of them when the user changed nothing); that task skips the Selecting ask.
+    // A null / missing entry leaves the task to ask for its files (adds that never saw a preview).
     Q_INVOKABLE QVariantList add(const QString &batch, const QString &dir, const QString &queue,
                                  const QVariantMap &options);
     // Resolves names / sizes / torrent files of each line without adding anything; answers with previewReady.
