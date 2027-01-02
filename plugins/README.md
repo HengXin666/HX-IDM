@@ -19,6 +19,7 @@
 | `mirror-list` | JS accelerator | 按 `{from 正则, to 模板}` 规则生成镜像地址, 追加到下载源 |
 | `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
 | `qq-flash-transfer` | JS resolver | QQ 闪传分享链接 `qfile.qq.com/q/<code>` -> 直链: 免登录, 递归子文件夹, 按 sha1 去重 |
+| `mikuclub` | JS resolver | 终音社文章页 `mikuclub.*/<id>` → 每个下载点一项: 网盘分享 (访问码补成 `?pwd=`, 交给网盘插件) / 直链 / 磁力, `extra` 带 `group.name` (文章标题) `share.code` `unpack.password`; 要浏览器登录 Cookie, 没有或失效 → needsLogin. 最新发布 / 分区列表页 → 当页文章供勾选 |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
 | `browser-session` | C++ cookie source | 本机 Firefox 正在用的配置: 打开的标签页给「浏览器」页, 登录 Cookie 给解析和下载 (只读副本, 可按站点关掉). 见 [docs/plugins/browser-session.md](../docs/plugins/browser-session.md) |
 | `quark` | C++ engine + hook | 夸克网盘分享: 转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |

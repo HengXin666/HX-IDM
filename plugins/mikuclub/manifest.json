@@ -1,0 +1,14 @@
+{
+  "id": "hx.mikuclub",
+  "name": "终音社",
+  "version": "1.0.0",
+  "description": "终音社 (mikuclub) 文章页 -> 下载点: 网盘链接 (带访问码, 交给网盘插件) / 直链, 附解压码; 最新发布和分区列表页 -> 文章列表供勾选. 登录态用浏览器的 Cookie",
+  "kind": [
+    "resolver"
+  ],
+  "matches": [
+    "^https?://(www\\.)?mikuclub\\.[a-z]{2,}/\\d+/?([?#].*)?$",
+    "^https?://(www\\.)?mikuclub\\.[a-z]{2,}/(?!wp-|forums|feed|author|user|tag/)[a-z][a-z-]*(/[a-z0-9-]+)?/?([?#].*)?$"
+  ],
+  "priority": 10
+}
