@@ -208,6 +208,9 @@ int main(int argc, char *argv[])
     if (shooting)
         qputenv("HXUI_REDUCED_MOTION", "1");
     hxui::init(app);
+    // before the first window: the sidebar's vibrancy (a translucent theme over KWin's blur) needs an alpha channel.
+    // HXUI_TRANSLUCENCY=0 skips it.
+    hxui::prepareTranslucency();
 
     // A screenshot run never reads or writes the user's settings.
     QTemporaryDir scratch;

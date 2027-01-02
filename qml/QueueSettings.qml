@@ -1,7 +1,7 @@
 // QueueSettings: each queue's parallel limit and its daily window (start time, stop time, weekdays), plus the
 // global 按计划启动和停止 switch. The window is stored as core's cron pair (F6Cron converts); a pair the pickers
 // cannot show reads as 自定义 and the first edit replaces it. With the switch off, core parks the pairs and
-// every queue runs all day, so the editors are hidden and the rows say so.
+// every queue runs all day, so the editors are hidden and the rows say so. A SettingsGroup of the 下载 section.
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
@@ -9,22 +9,23 @@ import HxUi
 import "Fmt.js" as Fmt
 import "F6Cron.js" as F6Cron
 
-Card {
+SettingsGroup {
     id: card
     title: qsTr("队列与计划")
-    subtitle: qsTr("每个队列同时下载几个任务，以及每天几点开始、几点停止")
+    description: qsTr("每个队列同时下载几个任务，以及每天几点开始、几点停止")
     readonly property bool scheduleOn: master.checked
     readonly property int totalActive: app.queues.reduce((s, q) => s + Math.max(1, q.maxActive), 0)
 
     SettingRow {
+        property string keywords: "队列 计划 定时 时间 星期 schedule cron"
         Layout.fillWidth: true
         title: qsTr("按计划启动和停止")
         text: card.scheduleOn ? qsTr("队列只在下面设定的时间段内下载") : qsTr("已关闭：所有队列全天运行，下面的时间段暂不生效")
         SettingSwitch { id: master; key: "queue/scheduleOn" }
     }
     SettingRow {
+        property string keywords: "队列 同时下载 并发 queue"
         Layout.fillWidth: true
-        divider: true
         iconName: "layers"
         title: qsTr("同时下载的任务")
         text: qsTr("按队列分别计数，%1 个队列合计最多同时 %2 个").arg(app.queues.length).arg(card.totalActive)
