@@ -44,8 +44,14 @@ private slots:
         const QVariantMap b = buildInfo();
         const QString project = QStringLiteral(HXIDM_PROJECT_VERSION);
         QCOMPARE(b["version"].toString(), project);
-        QCOMPARE(b["full"].toString(), project + u'-' + b["id"].toString());
         const QString rev = b["rev"].toString();
+        QCOMPARE(b["release"].toBool(), HXIDM_RELEASE != 0);
+        if (b["release"].toBool()) {   // -DHXIDM_RELEASE=ON: the plain version everywhere
+            QCOMPARE(b["full"].toString(), project);
+            QCOMPARE(b["short"].toString(), u'v' + project);
+            return;
+        }
+        QCOMPARE(b["full"].toString(), project + u'-' + b["id"].toString());
         if (rev.isEmpty()) {
             QCOMPARE(b["id"].toString(), QStringLiteral("unknown"));
             QCOMPARE(b["short"].toString(), u'v' + project);

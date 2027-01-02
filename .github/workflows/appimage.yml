@@ -3,6 +3,7 @@
 # HX-UI-Qt checked out at hxui_ref, linuxdeploy + plugin-qt, appimagetool, then a smoke test of the AppImage alone.
 # Every run uploads the AppImage as an artifact. A push to main publishes Release v<version>-r<n> (latest), a v<version>
 # tag publishes that Release, a manual run with publish=true publishes prerelease v<version>-r<n>-g<sha> from any branch.
+# Only a v* tag builds with -DHXIDM_RELEASE=ON (--version, About and the sidebar show the plain version, no r<n>).
 name: appimage
 
 on:
@@ -123,6 +124,7 @@ jobs:
       - name: Build AppImage
         env:
           HXIDM_EXPECT_VERSION: ${{ env.VERSION }}
+          HXIDM_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && 'ON' || 'OFF' }}
           HXIDM_APPIMAGE_TOOLS: ${{ runner.temp }}/appimage-tools
         run: FETCHCONTENT_SOURCE_DIR_HXUIQT="${GITHUB_WORKSPACE}/_hxui" packaging/build-appimage.sh
 
@@ -139,6 +141,9 @@ jobs:
           out="$("${app}" --version)"
           echo "${out}"
           case "${out}" in *"${VERSION}"*) ;; *) echo "::error::--version did not print ${VERSION}"; exit 1 ;; esac
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            case "${out}" in *" ${VERSION}") ;; *) echo "::error::a tag build must print the plain ${VERSION}"; exit 1 ;; esac
+          fi
           desktop-file-validate packaging/hx-idm.desktop
           # the input method on a Plasma Wayland session with QT_IM_MODULE=fcitx: Wayland text-input first, fcitx as
           # fallback, never xcb (no compositor here: only the [ime] line printed before QApplication counts)

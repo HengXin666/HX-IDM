@@ -8,6 +8,7 @@
 #
 # Environment:
 #   HXIDM_EXPECT_VERSION   fail unless project(VERSION) in CMakeLists.txt equals this
+#   HXIDM_RELEASE          ON for a release (CI: only on a v* tag): the plain version, no git build id (default OFF)
 #   BUILD_DIR, DIST_DIR    default build/appimage and dist
 #   HXIDM_APPIMAGE_TOOLS   cache dir for the downloaded tools (default $BUILD_DIR/tools)
 #   QMAKE                  qmake of the Qt to deploy (default: $QT_ROOT_DIR/bin/qmake, qmake6 or qmake)
@@ -197,9 +198,9 @@ main() {
     qt_libs="$("${qmake}" -query QT_INSTALL_LIBS)"
     plugdir="$("${qmake}" -query QT_INSTALL_PLUGINS)"
 
-    log "hxidm ${VERSION} (Release) against Qt $("${qmake}" -query QT_VERSION)"
+    log "hxidm ${VERSION} (Release, HXIDM_RELEASE=${HXIDM_RELEASE:-OFF}) against Qt $("${qmake}" -query QT_VERSION)"
     cmake -S "${ROOT}" -B "${build}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${qt_prefix}" \
-        -DHXIDM_BUILD_TESTS=OFF \
+        -DHXIDM_BUILD_TESTS=OFF -DHXIDM_RELEASE="${HXIDM_RELEASE:-OFF}" \
         ${FETCHCONTENT_SOURCE_DIR_HXUIQT:+-DFETCHCONTENT_SOURCE_DIR_HXUIQT="${FETCHCONTENT_SOURCE_DIR_HXUIQT}"}
     cmake --build "${build}"
     stage_app "${build}"

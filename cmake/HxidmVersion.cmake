@@ -7,6 +7,9 @@
 #   HXIDM_BUILD_DIRTY   0 / 1                    uncommitted changes when CMake last configured
 #   HXIDM_BUILD_ID      "r123+gd2d3fc6[.dirty]"  or "unknown"
 #   HXIDM_VERSION_FULL  "0.2.0-r123+gd2d3fc6"    what --version, the About page and the APIs report
+#   HXIDM_RELEASE       0 / 1                    -DHXIDM_RELEASE=ON (CI on a v* tag): HXIDM_VERSION_FULL is the plain
+#                                                "0.2.0" and the sidebar shows no r<n>
+option(HXIDM_RELEASE "Release build (a v* tag): report the plain project version, no git build id" OFF)
 set(HXIDM_BUILD_REV "")
 set(HXIDM_BUILD_COMMIT "")
 set(HXIDM_BUILD_DIRTY 0)
@@ -55,7 +58,13 @@ if(GIT_FOUND)
 endif()
 
 set(HXIDM_VERSION "${PROJECT_VERSION}")
-set(HXIDM_VERSION_FULL "${PROJECT_VERSION}-${HXIDM_BUILD_ID}")
+if(HXIDM_RELEASE)
+    set(HXIDM_VERSION_FULL "${PROJECT_VERSION}")
+    set(HXIDM_RELEASE_FLAG 1)
+else()
+    set(HXIDM_VERSION_FULL "${PROJECT_VERSION}-${HXIDM_BUILD_ID}")
+    set(HXIDM_RELEASE_FLAG 0)
+endif()
 message(STATUS "HX-IDM ${HXIDM_VERSION_FULL}")
 
 configure_file(${CMAKE_CURRENT_LIST_DIR}/version.h.in ${PROJECT_BINARY_DIR}/generated/hxidm/version.h @ONLY)

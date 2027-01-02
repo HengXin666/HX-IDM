@@ -148,7 +148,8 @@ if(HXIDM_BUILD_TESTS)
     add_test(NAME app_file_picker COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:tst_filepicker>)
     set_tests_properties(app_file_picker PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
-    # `hxidm --version` is project(VERSION) + the git build id (what CI's AppImage smoke test greps for)
+    # `hxidm --version` is project(VERSION) + the git build id, the plain project(VERSION) with -DHXIDM_RELEASE=ON
+    # (what CI's AppImage smoke test greps for)
     string(REPLACE "+" "\\+" _version_re "${HXIDM_VERSION_FULL}")
     add_test(NAME app_version COMMAND hxidm --version)
     set_tests_properties(app_version PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30
