@@ -90,10 +90,16 @@ Rectangle {
         }
         actionRequested(action, [taskId])
     }
+    // Only while the pane is shown: a hidden pane (details off) would rebuild the task 4x a second for nothing;
+    // it catches up when it is shown again (#30)
     function reload() {
+        if (!visible && taskId) return
         t = taskId ? app.tasks.get(taskId) : ({})
     }
-    function reloadLog() { logLines = taskId ? app.taskLog(taskId).map(l => zhLine(l)) : [] }
+    function reloadLog() {
+        if (!visible && taskId) return
+        logLines = taskId ? app.taskLog(taskId).map(l => zhLine(l)) : []
+    }
     // "HH:mm:ss  message": the message's English state / engine words in Chinese
     function zhLine(l) {
         const cut = String(l).indexOf("  ")
@@ -104,6 +110,7 @@ Rectangle {
         app.setSetting("ui/detailsCollapsed", on)
     }
     onTaskIdChanged: { reload(); reloadLog() }
+    onVisibleChanged: if (visible) { reload(); reloadLog() }
     Component.onCompleted: {
         const c = app.setting("ui/detailsCollapsed", false)
         collapsed = c === true || c === "true"
