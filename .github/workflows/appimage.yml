@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       hxui_ref:
-        description: HX-UI-Qt ref (empty = v0.16.0 if that tag exists, else feat/download-components)
+        description: HX-UI-Qt ref (empty = the GIT_TAG CMakeLists.txt pins)
         type: string
         default: ""
 
@@ -83,26 +83,20 @@ jobs:
           else RELEASE="${VERSION}-r$(git rev-list --count HEAD)-g$(git rev-parse --short=7 HEAD)"; fi
           echo "RELEASE=${RELEASE}" >> "${GITHUB_ENV}"
 
-      # CMakeLists.txt pins HX-UI-Qt v0.16.0 for the download components of HengXin666/HX-UI-Qt#39 (SpeedGraph,
-      # SegmentMap...). Upstream's v0.16.0 tag is another release without them, so the default takes that tag only if it
-      # has them, else the PR branch
+      # The HX-UI-Qt ref CMakeLists.txt pins (a tag or, until the modern UI is tagged, a commit of it); a manual run
+      # may name another ref. The download components (src/qml/SpeedGraph.qml ...) must be in it.
       - name: HX-UI-Qt checkout
         env:
           WANT: ${{ inputs.hxui_ref }}
         run: |
-          url=https://github.com/HengXin666/HX-UI-Qt.git
-          if [ -n "${WANT}" ]; then candidates="${WANT}"; else candidates="v0.16.0 feat/download-components"; fi
-          for ref in ${candidates}; do
-            rm -rf _hxui
-            git clone -q --depth 1 --branch "${ref}" "${url}" _hxui || continue
-            if [ -n "${WANT}" ] || [ -f _hxui/src/qml/SpeedGraph.qml ]; then
-              echo "HXUI_REF=${ref} ($(git -C _hxui rev-parse --short HEAD))" | tee -a "${GITHUB_ENV}"
-              echo "HX-UI-Qt: ${ref} $(git -C _hxui rev-parse --short HEAD)" >> "${GITHUB_STEP_SUMMARY}"
-              exit 0
-            fi
-            echo "${ref} has no download components (src/qml/SpeedGraph.qml)"
-          done
-          echo "::error::no usable HX-UI-Qt ref among: ${candidates}"; exit 1
+          ref="${WANT}"
+          [ -n "${ref}" ] || ref="$(sed -nE '/FetchContent_Declare\(HxUiQt/,/GIT_SHALLOW/ s/^ *GIT_TAG +([^ ]+).*/\1/p' CMakeLists.txt)"
+          [ -n "${ref}" ] || { echo "::error::no HX-UI-Qt GIT_TAG in CMakeLists.txt"; exit 1; }
+          git clone -q https://github.com/HengXin666/HX-UI-Qt.git _hxui
+          git -C _hxui checkout -q "${ref}"
+          test -f _hxui/src/qml/SpeedGraph.qml || { echo "::error::${ref} has no download components"; exit 1; }
+          echo "HXUI_REF=${ref} ($(git -C _hxui rev-parse --short HEAD))" | tee -a "${GITHUB_ENV}"
+          echo "HX-UI-Qt: ${ref} $(git -C _hxui rev-parse --short HEAD)" >> "${GITHUB_STEP_SUMMARY}"
 
       # the xcb runtime libs only let linuxdeploy-plugin-qt resolve the xcb platform plugin it always deploys;
       # build-appimage.sh strips it and everything X11 from the AppDir again. extra-cmake-modules: fcitx5-qt's plugin
@@ -214,6 +208,31 @@ jobs:
           [ "${rc}" -eq 78 ] || { echo "::error::a newer database gave exit ${rc} (want 78)"; exit 1; }
           grep -q 'newer than this build' newer.log || { echo "::error::no reason printed"; exit 1; }
           [ "$(cat "${db}"* | sha256sum)" = "${before}" ] || { echo "::error::the newer database was written"; exit 1; }
+
+      # every page and dialog in dark and light from the AppImage alone (offscreen, software), for the PR's
+      # before / after pictures; the run never touches settings
+      - name: Screenshots (offscreen, dark + light)
+        run: |
+          app="${PWD}/dist/HX-IDM-${VERSION}-x86_64.AppImage"
+          unset QT_PLUGIN_PATH QML2_IMPORT_PATH QML_IMPORT_PATH LD_LIBRARY_PATH
+          export APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+          scratch="$(mktemp -d)"
+          export HOME="${scratch}/home" XDG_CONFIG_HOME="${scratch}/config" XDG_DATA_HOME="${scratch}/data" \
+            XDG_CACHE_HOME="${scratch}/cache" XDG_RUNTIME_DIR="${scratch}/run"
+          mkdir -p "${HOME}" "${XDG_RUNTIME_DIR}" shots && chmod 700 "${XDG_RUNTIME_DIR}"
+          set -o pipefail
+          dbus-run-session -- timeout 600 "${app}" --demo --screenshot-dir "${PWD}/shots" 2>&1 | tee shots.log
+          n="$(ls shots/*.png | wc -l)"
+          echo "screenshots: ${n}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          [ "${n}" -gt 0 ] || { echo "::error::no screenshots"; exit 1; }
+          if grep -E 'failed to load component|is not a type|unavailable|ReferenceError|TypeError' shots.log; then
+            echo "::error::QML errors during the screenshot run"; exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HX-IDM-screenshots
+          path: shots/*.png
 
       - uses: actions/upload-artifact@v4
         with:

@@ -45,10 +45,11 @@ if(HXIDM_BUILD_APP AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/CMakeLists.txt
     include(FetchContent)
     FetchContent_Declare(HxUiQt
         GIT_REPOSITORY https://github.com/HengXin666/HX-UI-Qt.git
-        # v0.16.0 (SegmentMap, SpeedGraph, TransferRow, FileTreeSelector, DropZone) needs HengXin666/HX-UI-Qt#39
-        # merged and tagged; until then configure with -DFETCHCONTENT_SOURCE_DIR_HXUIQT=<checkout of that PR>.
-        GIT_TAG        v0.16.0
-        GIT_SHALLOW    TRUE)
+        # The modern UI (HX-UI-Qt 0.25.0, feat/modern-ui #60) with the download components (SegmentMap, SpeedGraph,
+        # TransferRow, FileTreeSelector, DropZone) and Sidebar.appIconRound on top (HengXin666/HX-UI-Qt#66).
+        # TODO(pin): bump to the release tag before merge.
+        GIT_TAG        2434cba8d4db4f12cef3b706860e1c2b551f8f80
+        GIT_SHALLOW    FALSE)
     FetchContent_MakeAvailable(HxUiQt)
     add_subdirectory(src/app)
 endif()

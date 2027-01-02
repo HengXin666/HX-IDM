@@ -220,6 +220,7 @@ Rectangle {
 
         TabBar {
             Layout.fillWidth: true
+            lens: true   // a glass lens between tabs under the liquid material (Theme.lensFx); flat otherwise
             visible: !pane.collapsed
             currentIndex: pane.tabKeys.indexOf(pane.shownTab)
             onActivated: i => pane.tab = pane.tabKeys[i]

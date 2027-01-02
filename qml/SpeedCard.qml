@@ -1,6 +1,7 @@
 // SpeedCard: the global speed in the sidebar footer: down / up now, the last minute as a sparkline, and the
 // real byte totals of the tasks still downloading (done / exact size), and the time until the slowest of them is
-// done (its own ETA; hidden when any of them has none or only an estimated size).
+// done (its own ETA; hidden when any of them has none or only an estimated size). It sits on the sidebar's glass,
+// so it takes the glass inks and a hover-strength veil instead of an opaque card.
 import QtQuick
 import QtQuick.Layouts
 import HxUi
@@ -10,8 +11,7 @@ Rectangle {
     id: card
     implicitHeight: col.implicitHeight + Theme.space3 * 2
     radius: Theme.radiusLg
-    color: Theme.muted
-    border.color: Theme.border
+    color: Theme.glassHover
 
     readonly property var unfinished: ["downloading", "queued", "resolving", "verifying"]
     // sums over every task's rows, recomputed when any of them changes
@@ -73,7 +73,7 @@ Rectangle {
             Icon { name: "arrow-down"; size: 14; color: Theme.chart2 }
             Text {
                 text: Fmt.speed(app.downSpeed, HxUtil.formatBytes)
-                color: app.downSpeed > 0 ? Theme.foreground : Theme.mutedForeground
+                color: app.downSpeed > 0 ? Theme.glassLabel : Theme.glassLabelSecondary
                 font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
@@ -82,7 +82,7 @@ Rectangle {
             Icon { name: "arrow-up"; size: 12; color: Theme.chart1 }
             Text {
                 text: Fmt.speed(app.upSpeed, HxUtil.formatBytes)
-                color: Theme.mutedForeground
+                color: Theme.glassLabelSecondary
                 font.pixelSize: Theme.fontSmall
                 font.features: { "tnum": 1 }
             }
@@ -108,7 +108,7 @@ Rectangle {
                 const s = qsTr("%1 / %2").arg(done).arg(HxUtil.formatBytes(t.size))
                 return t.unknown > 0 ? s + "\n" + qsTr("另有 %1 个大小未知").arg(t.unknown) : s
             }
-            color: Theme.mutedForeground
+            color: Theme.glassLabelSecondary
             font.pixelSize: Theme.fontCaption
             font.features: { "tnum": 1 }
             // 「另有 n 个大小未知」 does not fit beside two sizes in the sidebar: it gets its own line, never an ellipsis
@@ -119,7 +119,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: card.status
-            color: Theme.textFaint
+            color: Theme.glassLabelFaint
             font.pixelSize: Theme.fontCaption
             elide: Text.ElideRight
         }

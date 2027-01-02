@@ -1,6 +1,7 @@
-// HX-IDM main window: sidebar navigation, the task page, RSS / plugins / settings, the new-download dialog,
-// a drop target over the whole window, completion notices, and the hooks the --screenshot-dir run drives
-// (shotList / prepareShot / finishShot).
+// HX-IDM main window on HxUi's modern shell: the Sidebar (glass, vibrancy under a translucent theme), pages in a
+// PageHost (crossfade + rise, pages made off the click and kept alive), the title bar's crumbs, a Ctrl+K command
+// palette, the new-download dialog, a drop target over the whole window, completion notices, and the hooks the
+// --screenshot-dir run drives (shotList / prepareShot / finishShot).
 import QtQuick
 import QtQuick.Layouts
 import HxUi
@@ -12,11 +13,17 @@ AppWindow {
     height: 820
     minimumWidth: 960
     minimumHeight: 620
-    titleText: qsTr("HX-IDM")
+    titleCrumbs: [qsTr("HX-IDM"), view === "tasks" ? filterTitle(filter) : ({ rss: qsTr("RSS 订阅"), plugins: qsTr("插件"),
+                                                                           settings: qsTr("设置") })[view]]
+    titleSize: Theme.fontSmall
+    commandPalette: palette
 
     property bool shooting: false
     property bool trayAvailable: false
     property string startTheme: ""
+    // the pages, made by the PageHost on first visit; ShotScript and the shortcuts reach them through these
+    property Item tasksPage: null
+    property Item settingsPage: null
 
     // view: tasks | rss | plugins | settings; filter applies to the tasks view
     property string view: "tasks"
@@ -58,6 +65,9 @@ AppWindow {
     }
 
     Component.onCompleted: {
+        // the look (preset, material, radius, density, motion) is HxThemeEngine's, kept in QSettings; a screenshot
+        // run keeps the default look and writes nothing
+        if (!shooting) Theme.engine.persistent = true
         Theme.mode = startTheme !== "" ? startTheme : app.setting("appearance/theme")
         Theme.skin = app.setting("appearance/skin", "default")
     }
@@ -93,12 +103,8 @@ AppWindow {
         appVersion: build.short   // "v0.2.0 · r123": project(VERSION) + git, src/app/BuildInfo.h
         // the app icon (packaging/icons, bundled as :/icons/hx-idm-<size>.png) at the size closest above 36 px * DPR
         appIcon: "qrc:/icons/hx-idm-" + ([48, 64, 128, 256, 512].find(s => s >= 36 * Screen.devicePixelRatio) || 512) + ".png"
-        // the icon is already a rounded square: no circle crop. HxUi's Sidebar has no switch for that yet
-        // (proposed upstream: Sidebar.appIconRound), so reach the header Avatar, the first item of headerExtra.
-        Component.onCompleted: {
-            const avatar = sidebar.headerExtra[0]
-            if (avatar && avatar.round !== undefined) avatar.round = false
-        }
+        appIconRound: false   // the icon is already a rounded square
+        paletteIcon: "search"
 
         SidebarSection { text: qsTr("下载") }
         SidebarItem { text: qsTr("全部"); iconName: "layers"; count: win.counts.all || 0
@@ -162,24 +168,63 @@ AppWindow {
         ]
     }
 
-    StackLayout {
+    // the pages: keyed, made asynchronously off the click and kept alive (cacheSize covers all four, so the task
+    // list, its selection and scroll survive a visit to 设置). A screenshot run makes them synchronously.
+    PageHost {
+        id: pages
         anchors.fill: parent
-        clip: true
-        currentIndex: ["tasks", "rss", "plugins", "settings"].indexOf(win.view)
+        current: win.view
+        order: ["tasks", "rss", "plugins", "settings"]
+        cacheSize: 4
+        asynchronous: !win.shooting
+        pages: ({ tasks: tasksComp, rss: rssComp, plugins: pluginsComp, settings: settingsComp })
+    }
+    Component {
+        id: tasksComp
         TasksPage {
-            id: tasksPage
             title: win.filterTitle(win.filter)
             onNewRequested: win.newDownload("")
             onFilterRequested: f => win.go("tasks", f)
             onToast: (text, kind) => win.toast(text, kind)
+            id: tp
+            Component.onCompleted: win.tasksPage = tp
         }
-        RssPage { onNewRequested: win.newDownload("") }
+    }
+    Component { id: rssComp; RssPage { onNewRequested: win.newDownload("") } }
+    Component {
+        id: pluginsComp
         Page {
             title: qsTr("插件")
             subtitle: qsTr("解析器、加速器和钩子；关掉的插件不参与新任务")
             PluginsPanel { Layout.fillWidth: true }
         }
-        SettingsPage { id: settingsPage }
+    }
+    Component { id: settingsComp; SettingsView { id: sv; Component.onCompleted: win.settingsPage = sv } }
+
+    // Ctrl+K (and the sidebar's search button): pages, filters, queues and the everyday commands
+    CommandPalette {
+        id: palette
+        placeholderText: qsTr("搜索页面、分类和命令…")
+        model: {
+            const f = (key, icon) => ({ group: qsTr("任务"), title: win.filterTitle(key), icon: icon, keywords: key,
+                                        action: () => win.go("tasks", key) })
+            const out = [f("all", "layers"), f("downloading", "download"), f("completed", "circle-check"),
+                         f("paused", "pause"), f("failed", "circle-alert"),
+                         f("cat:video", "film"), f("cat:audio", "music"), f("cat:document", "file-text"),
+                         f("cat:archive", "file-archive"), f("cat:program", "package"), f("cat:torrent", "magnet")]
+            app.queues.forEach(q => out.push({ group: qsTr("队列"), title: Fmt.queueTitle(q.name), icon: q.startCron ? "clock" : "list",
+                                               keywords: "queue " + q.name, action: () => win.go("tasks", "queue:" + q.name) }))
+            out.push({ group: qsTr("页面"), title: qsTr("RSS 订阅"), icon: "radar", keywords: "rss feed", action: () => win.go("rss") })
+            out.push({ group: qsTr("页面"), title: qsTr("插件"), icon: "plug", keywords: "plugin", action: () => win.go("plugins") })
+            out.push({ group: qsTr("页面"), title: qsTr("设置"), icon: "settings", keywords: "settings 设置", action: () => win.go("settings") })
+            out.push({ group: qsTr("命令"), title: qsTr("新建下载"), icon: "plus", shortcut: "Ctrl+N", keywords: "new download 新建 添加",
+                       action: () => win.newDownload("") })
+            out.push({ group: qsTr("命令"), title: qsTr("粘贴链接"), icon: "clipboard-paste", shortcut: "Ctrl+V", keywords: "paste 剪贴板",
+                       action: () => { win.go("tasks"); win.pasteLinks() } })
+            out.push({ group: qsTr("命令"), title: Theme.dark ? qsTr("切换到浅色") : qsTr("切换到深色"), icon: Theme.dark ? "sun" : "moon",
+                       keywords: "theme dark light 主题", action: () => app.setSetting("appearance/theme", Theme.dark ? "light" : "dark") })
+            return out
+        }
     }
 
     DropOverlay {
@@ -206,7 +251,7 @@ AppWindow {
     TextEdit { id: clip; visible: false }
 
     // ---- screenshot run ----
-    ShotScript { id: shots; window: win; tasksPage: tasksPage; settingsPage: settingsPage; newDialog: newDialog; drop: drop }
+    ShotScript { id: shots; window: win; tasksPage: win.tasksPage; settingsPage: win.settingsPage; newDialog: newDialog; drop: drop }
     function shotList() { return shots.list() }
     function prepareShot(shot) { shots.prepare(shot) }
     function finishShot(shot) { shots.finish(shot) }
