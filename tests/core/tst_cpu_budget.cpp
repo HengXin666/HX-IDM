@@ -73,6 +73,7 @@ private slots:
         TaskSpec s;
         s.source = QStringLiteral("test://page.test/share");
         s.saveDir = save.path();
+        s.options.insert(QStringLiteral("maxConnections"), 16);   // as the app sets it: a budget of 16 x 3
 
         const double cpu0 = processCpuSeconds();
         QElapsedTimer wall;
@@ -98,6 +99,7 @@ private slots:
               "%.2f s/GiB",
               kFiles, kFileSize / kMiB, secs, mibs, peakConnections, changes, cpu, 100.0 * cpu / secs, cpu / gib);
         QVERIFY2(peakConnections >= 40, qPrintable(QString::number(peakConnections)));
+        QVERIFY2(peakConnections <= 48, qPrintable(QString::number(peakConnections)));   // the overlap is in the budget (#30)
         // libcurl alone needs ~0.3-0.5 s/GiB for plain http with file writes (work/bench/REPORT.md); the core's own
         // per-tick work must not multiply that. Measured on the 2-core CI box: see work/curlwrap-REPORT.md.
         QVERIFY2(cpu / gib < 4.0, qPrintable(QStringLiteral("%1 s/GiB").arg(cpu / gib, 0, 'f', 2)));

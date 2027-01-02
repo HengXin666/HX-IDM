@@ -20,6 +20,13 @@ if(TARGET hxidm_http)
     add_test(NAME core.tst_relink COMMAND tst_relink)
     set_tests_properties(core.tst_relink PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
+    # over HTTPS (#30): the test CA is made when tests/http is configured, which happens before the build
+    qt_add_executable(tst_multitls tst_multitls.cpp ../http/H2Server.h ../http/H2Server.cpp)
+    target_link_libraries(tst_multitls PRIVATE hxidm_core hxidm_http Qt6::Test Qt6::Network Qt6::HttpServer)
+    target_compile_definitions(tst_multitls PRIVATE HXIDM_TEST_TLS_DIR="${CMAKE_BINARY_DIR}/tests/http/tls")
+    add_test(NAME core.tst_multitls COMMAND tst_multitls)
+    set_tests_properties(core.tst_multitls PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
     # CPU per GiB of the core without UI at ~30 MiB/s over 48 connections (#26); RUN_SERIAL: a CPU figure
     qt_add_executable(tst_cpu_budget tst_cpu_budget.cpp ../http/RangeServer.h ../http/RangeServer.cpp)
     target_link_libraries(tst_cpu_budget PRIVATE hxidm_core hxidm_http Qt6::Test Qt6::Network)

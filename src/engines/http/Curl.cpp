@@ -38,8 +38,11 @@ void applyCommon(cx::Easy &easy, const QByteArray &url, const JobOptions &opts, 
         easy.share(*share);
     if (!opts.proxy.isEmpty())
         easy.proxy(opts.proxy.toStdString());
-    if (!opts.caFile.isEmpty())
-        easy.caInfo(QFile::encodeName(opts.caFile).toStdString());
+    const std::string ca = QFile::encodeName(opts.caFile).toStdString();
+    if (!opts.proxy.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
+        easy.caBundle(ca);   // parsed once per process, not per connection (#30)
+    else if (!ca.empty())
+        easy.caInfo(ca);
     if (!headers.empty())
         easy.headers(std::move(headers));
 }

@@ -1,6 +1,7 @@
 // The details pane gets new arrays (rows, segments, files) on every progress update, 4 times a second. Its
 // repeaters must keep their delegates and only update their values: an array model destroys and rebuilds every
 // file block, map and table row on each update, and the app's RSS grew for as long as the pane was open (#28).
+// A hidden pane (details off) reads nothing until it is shown again (#30).
 import QtQuick
 import QtTest
 import HxUi
@@ -11,13 +12,34 @@ Item {
     width: 900
     height: 2000
 
-    QtObject {   // DetailsOverview asks the controller for a task's actions (none here: the task has no id)
+    QtObject {   // the controller the views ask: a task's actions (none), its snapshot, log and settings
         id: app
+        property int gets: 0
+        property int tick: 1
+        property QtObject tasks: QtObject {
+            signal taskUpdated(var id)
+            function get(id) {
+                app.gets++
+                const size = 64 * 1024 * 1024
+                return { id: id, name: "share", state: "downloading", engine: "multi", total: 2 * size,
+                         done: app.tick * 1024, fileCount: 2, downSpeed: 1000 + app.tick, connections: 2,
+                         mirrors: ["https://a.example/x", "https://b.example/x"],
+                         files: [0, 1].map(i => ({ index: i, path: "share/v" + i + ".mp4", size: size,
+                                                   done: app.tick * 512, wanted: true })),
+                         segments: [0, 1].map(i => ({ file: i, begin: 0, end: size, done: app.tick * 512,
+                                                      state: "active", speed: 500 })) }
+            }
+        }
+        signal logChanged(var id)
         function taskActions(id) { return [] }
+        function taskLog(id) { return ["12:00:00  started"] }
+        function setting(key, def) { return def }
+        function setSetting(key, value) {}
     }
 
     Component { id: segmentsComp; DetailsSegments { width: 860; height: 1900 } }
     Component { id: overviewComp; DetailsOverview { width: 860; height: 1900 } }
+    Component { id: paneComp; TaskDetails { width: 860; height: 900 } }
     Component { id: filesComp; FileSelectList { width: 860; height: 600; showProgress: true; selectable: false } }
 
     TestCase {
@@ -95,6 +117,22 @@ Item {
             const list = createTemporaryObject(filesComp, root)
             keepsDelegates(list, r => { list.files = r }, files,
                            ds => ds.every(d => d.modelData.done === ticks * 10240))
+        }
+
+        function test_hiddenPaneReadsNothing() {
+            app.tick = 1
+            const pane = createTemporaryObject(paneComp, root, { taskId: 7 })
+            wait(0)
+            pane.visible = false
+            const gets = app.gets
+            for (let tick = 2; tick <= ticks; ++tick) {
+                app.tick = tick
+                app.tasks.taskUpdated(7)
+            }
+            compare(app.gets, gets, "a hidden pane rebuilt the task")
+            pane.visible = true
+            compare(app.gets, gets + 1, "shown again: one read")
+            compare(pane.t.done, ticks * 1024)
         }
     }
 }

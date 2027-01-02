@@ -291,6 +291,47 @@ private slots:
         QVERIFY2(d.reused, "the second handle on the share did a full handshake");
     }
 
+    // The shared CA store still verifies: a peer signed by a CA outside the bundle is refused, one inside is
+    // accepted, and a handle set back to caInfo() loads the bundle itself again (#30).
+    void caBundleVerifiesPeers()
+    {
+        TlsServer server;
+        if (server.port() == 0)
+            QSKIP("openssl s_server did not start");
+        const auto fetch = [&](auto setup) {
+            cx::Easy easy;
+            easy.url(server.url()).failOnError(true).onWrite([](std::span<const std::byte>) { return cx::Flow::Continue; });
+            setup(easy);
+            return easy.perform();
+        };
+        const auto system = fetch([](cx::Easy &e) { e.caBundle(); });
+        QVERIFY(!system);
+        QCOMPARE(system.error().code, CURLE_PEER_FAILED_VERIFICATION);
+        QVERIFY(fetch([](cx::Easy &e) { e.caBundle(HXIDM_TEST_TLS_DIR "/cert.pem"); }));
+        QVERIFY(fetch([](cx::Easy &e) { e.caBundle(); e.caBundle(HXIDM_TEST_TLS_DIR "/cert.pem"); }));
+        QVERIFY(fetch([](cx::Easy &e) { e.caBundle(); e.caInfo(HXIDM_TEST_TLS_DIR "/cert.pem"); }));
+        const auto back = fetch([](cx::Easy &e) { e.caBundle(HXIDM_TEST_TLS_DIR "/cert.pem"); e.caInfo({}); });
+        QVERIFY(!back);
+
+        // TLS sessions still resume across handles with the store handed in by the callback
+        auto share = cx::Share::create({cx::ShareData::SslSession});
+        QVERIFY(share);
+        bool reused[2] = {};
+        for (bool &r : reused) {
+            cx::Easy easy;
+            cx::Easy *self = &easy;
+            easy.url(server.url()).failOnError(true).share(*share).caBundle(HXIDM_TEST_TLS_DIR "/cert.pem");
+            easy.onWrite([&r, self](std::span<const std::byte>) {
+                if (auto tls = self->tls(); tls && tls->backend == CURLSSLBACKEND_OPENSSL && tls->ssl)
+                    r = SSL_session_reused(static_cast<SSL *>(tls->ssl)) == 1;
+                return cx::Flow::Continue;
+            });
+            QVERIFY(easy.perform());
+        }
+        QVERIFY(!reused[0]);
+        QVERIFY2(reused[1], "the second handle with the shared CA store did a full handshake");
+    }
+
     // The engine's setup (probe and every segment) uses the process-wide share: a later job to the same host
     // resumes TLS instead of a full handshake.
     void engineHandlesShareTlsSessionsAcrossJobs()

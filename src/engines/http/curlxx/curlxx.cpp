@@ -1,8 +1,14 @@
 #include "curlxx.h"
 
+#include <openssl/crypto.h>
+#include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
+
 #include <array>
 #include <cstring>
+#include <map>
 #include <mutex>
+#include <sys/stat.h>
 
 namespace hxidm::http::curlxx {
 
@@ -122,6 +128,7 @@ struct Easy::State {
     Headers headers;
     std::array<Callback, 3> callbacks;
     std::string range;
+    std::shared_ptr<X509_STORE> caStore;   // handed to each connection's SSL_CTX, which takes its own reference
     void *user = nullptr;
     CURLM *multi = nullptr;   // set while added to a Multi
     CurlError setupError;     // first failed setopt
@@ -201,7 +208,102 @@ Easy &Easy::range(std::int64_t first, std::int64_t last)
 Easy &Easy::range(std::string_view spec) { setStr(CURLOPT_RANGE, spec); return *this; }
 Easy &Easy::userAgent(std::string_view ua) { setStr(CURLOPT_USERAGENT, ua); return *this; }
 Easy &Easy::proxy(std::string_view p) { setStr(CURLOPT_PROXY, p); return *this; }
-Easy &Easy::caInfo(std::string_view path) { setStr(CURLOPT_CAINFO, path); return *this; }
+namespace {
+
+struct CaDefaults {
+    std::string file, dir;   // libcurl's built-in CA bundle and directory
+    bool openssl = false;    // libcurl's TLS is the OpenSSL this is linked against: an SSL_CTX is ours to touch
+};
+
+const CaDefaults &caDefaults()
+{
+    static const CaDefaults d = [] {
+        CaDefaults r;
+        const curl_version_info_data *v = curl_version_info(CURLVERSION_NOW);
+        r.openssl = v && v->ssl_version
+                    && std::string_view(v->ssl_version) == std::string("OpenSSL/") + OpenSSL_version(OPENSSL_VERSION_STRING);
+        if (CURL *h = curl_easy_init()) {
+            char *file = nullptr, *dir = nullptr;
+            if (curl_easy_getinfo(h, CURLINFO_CAINFO, &file) == CURLE_OK && file)
+                r.file = file;
+            if (curl_easy_getinfo(h, CURLINFO_CAPATH, &dir) == CURLE_OK && dir)
+                r.dir = dir;
+            curl_easy_cleanup(h);
+        }
+        return r;
+    }();
+    return d;
+}
+
+// One store per (bundle, directory), rebuilt when the bundle's size or mtime changes. Handles keep the store they
+// were given alive; connections hold their own reference through SSL_CTX_set1_cert_store.
+std::shared_ptr<X509_STORE> sharedCaStore(const std::string &file, const std::string &dir)
+{
+    struct Entry {
+        off_t size = -1;
+        timespec mtime{};
+        std::shared_ptr<X509_STORE> store;
+    };
+    static std::mutex lock;
+    static std::map<std::pair<std::string, std::string>, Entry> stores;
+    struct stat st{};
+    if (file.empty() || ::stat(file.c_str(), &st) != 0)
+        return {};
+    const std::lock_guard guard(lock);
+    Entry &e = stores[{file, dir}];
+    if (e.store && e.size == st.st_size && e.mtime.tv_sec == st.st_mtim.tv_sec && e.mtime.tv_nsec == st.st_mtim.tv_nsec)
+        return e.store;
+    std::shared_ptr<X509_STORE> store(X509_STORE_new(), X509_STORE_free);
+    if (!store || X509_STORE_load_file(store.get(), file.c_str()) != 1)
+        return {};
+    if (!dir.empty())
+        (void)X509_STORE_load_path(store.get(), dir.c_str());   // looked up by hash on demand, as libcurl does
+    // libcurl's defaults for the stores it builds (no CRL file, partial chains allowed)
+    X509_STORE_set_flags(store.get(), X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN);
+    e = Entry{st.st_size, st.st_mtim, store};
+    return store;
+}
+
+CURLcode useCaStore(CURL *, void *sslCtx, void *store)
+{
+    SSL_CTX_set1_cert_store(static_cast<SSL_CTX *>(sslCtx), static_cast<X509_STORE *>(store));
+    return CURLE_OK;
+}
+
+} // namespace
+
+Easy &Easy::caInfo(std::string_view path)
+{
+    if (!s_)
+        return *this;
+    if (s_->caStore) {   // undo caBundle()
+        setOpt(CURLOPT_SSL_CTX_FUNCTION, static_cast<void *>(nullptr));
+        setOpt(CURLOPT_SSL_CTX_DATA, static_cast<void *>(nullptr));
+        if (!caDefaults().dir.empty())
+            setStr(CURLOPT_CAPATH, caDefaults().dir);
+        s_->caStore.reset();
+    }
+    setStr(CURLOPT_CAINFO, path);
+    return *this;
+}
+
+Easy &Easy::caBundle(std::string_view path)
+{
+    if (!s_)
+        return *this;
+    const CaDefaults &d = caDefaults();
+    const std::string file = path.empty() ? d.file : std::string(path);
+    std::shared_ptr<X509_STORE> store = d.openssl ? sharedCaStore(file, d.dir) : nullptr;
+    if (!store)
+        return path.empty() ? *this : caInfo(path);
+    // nothing for libcurl to load itself: no bundle, no directory; the store comes from the callback
+    setOpt(CURLOPT_CAINFO, static_cast<const char *>(nullptr));
+    setOpt(CURLOPT_CAPATH, static_cast<const char *>(nullptr));
+    setOpt(CURLOPT_SSL_CTX_FUNCTION, reinterpret_cast<void *>(&useCaStore));
+    setOpt(CURLOPT_SSL_CTX_DATA, static_cast<void *>(store.get()));
+    s_->caStore = std::move(store);
+    return *this;
+}
 Easy &Easy::noBody(bool on) { setOpt(CURLOPT_NOBODY, long(on)); return *this; }
 Easy &Easy::fileTime(bool on) { setOpt(CURLOPT_FILETIME, long(on)); return *this; }
 Easy &Easy::followRedirects(long maxRedirects)
@@ -392,6 +494,11 @@ Result<void> Multi::pipelining(Pipelining p)
 {
     return checkM(curl_multi_setopt(m_.get(), CURLMOPT_PIPELINING,
                                     long(p == Pipelining::Nothing ? CURLPIPE_NOTHING : CURLPIPE_MULTIPLEX)));
+}
+
+Result<void> Multi::maxConnects(long n)
+{
+    return checkM(curl_multi_setopt(m_.get(), CURLMOPT_MAXCONNECTS, n));
 }
 
 Result<void> Multi::add(Easy &e)

@@ -11,6 +11,7 @@
 //   arrive as std::span<const std::byte>.
 // - Multi: perform / poll / wakeup, and completed() as an input range over finished transfers.
 // - Share: DNS cache + TLS sessions across handles, jobs and threads (lock callbacks are built in).
+// - caBundle: one parsed CA store per bundle for the whole process, handed to every TLS connection.
 // - SegmentPolicy: the one place the transport for ranged segments is set (HTTP/1.1, no multiplexing).
 //
 // Only this directory includes <curl/curl.h> or calls curl_*; ctest `http_curl_confined` checks src/.
@@ -173,7 +174,14 @@ public:
     Easy &headers(Headers h);                             // owned by the handle from now on
     Easy &userAgent(std::string_view ua);
     Easy &proxy(std::string_view p);
-    Easy &caInfo(std::string_view path);
+    Easy &caInfo(std::string_view path);   // libcurl's own loading: the bundle is parsed for every connection
+    // Verify peers against this CA bundle (empty: libcurl's built-in bundle), with libcurl's CA directory as well.
+    // The bundle is parsed once per process (again only when the file changes) and that one X509_STORE is shared
+    // by every connection through CURLOPT_SSL_CTX_FUNCTION. libcurl's own CA cache is per multi handle and is off
+    // whenever a CA directory is set (Debian / Ubuntu builds), so it parsed ~220 KiB of PEM per connection (#30).
+    // Same as caInfo() when libcurl is not on the OpenSSL this is built with, or the bundle cannot be read.
+    // Not with an HTTPS proxy: the callback would give the proxy connection this store too.
+    Easy &caBundle(std::string_view path = {});
     Easy &noBody(bool on = true);
     Easy &fileTime(bool on = true);
     Easy &httpVersion(HttpVersion v);
@@ -252,6 +260,8 @@ public:
     ~Multi();
 
     Result<void> pipelining(Pipelining p);
+    // Connections kept open, busy or idle: when one more goes idle, the oldest idle one is closed.
+    Result<void> maxConnects(long n);
     Result<void> add(Easy &e);      // e must stay at its address until remove() (or its destruction)
     Result<void> remove(Easy &e);
     Result<int> perform();          // running transfers

@@ -154,6 +154,7 @@ Downloader::LoopExit Downloader::loop()
     }
     lastTick_ = Clock::now();
     window_.clear();
+    int connects = -1;   // the multi's connection cache follows the limit
     for (;;) {
         if (shared_.stop.load())
             return abortAll(), LoopExit::Stopped;
@@ -163,7 +164,10 @@ Downloader::LoopExit Downloader::loop()
             return abortAll(), LoopExit::Restart;
         takeNewMirrors();
         const auto now = Clock::now();
-        cfg_.maxConnections = remote_.ranges ? shared_.maxConnections.load() : 1;
+        const int limit = remote_.ranges ? shared_.maxConnections.load() : 1;
+        if (limit != connects && multi_->maxConnects(limit))   // idle ones above a lowered limit close (#30)
+            connects = limit;
+        cfg_.maxConnections = limit;
         cfg_.canSplit = remote_.ranges;
         for (int i : schedule(rows_, cfg_, now))
             startTransfer(i);
