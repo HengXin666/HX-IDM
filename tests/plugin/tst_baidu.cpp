@@ -459,6 +459,14 @@ void TstBaidu::firefoxCookies()
     QCOMPARE(m.source, QStringLiteral("manual"));
     QVERIFY(!baidu::loadCredentials(baidu::Settings::fromJson({{"firefoxProfile", m_dir->filePath("nowhere")}})).loggedIn());
 
+    // A job takes the browser login core put on the task first (CookieSource), only its login names, and only
+    // when it carries BDUSS; else Firefox.
+    const baidu::Settings ffs = baidu::Settings::fromJson({{"firefoxProfile", profile}});
+    const baidu::Credentials t = baidu::loadCredentials(ffs, {{"Cookie", "BDUSS=task; PSTM=1; STOKEN=s"}});
+    QCOMPARE(t.source, QStringLiteral("browser"));
+    QCOMPARE(t.cookie, QStringLiteral("BDUSS=task; STOKEN=s"));
+    QCOMPARE(baidu::loadCredentials(ffs, {{"Cookie", "PSTM=1"}}).source, QStringLiteral("firefox"));
+
     // The job reads it too, end to end.
     m_server->shares.insert("ffc", {{}, {}, {{"f.bin", false, payload(20000, 17), {}}}});
     configure([&](QJsonObject &o) { o.insert("cookieSource", "firefox"); o.insert("firefoxProfile", profile); o.insert("cookie", ""); });

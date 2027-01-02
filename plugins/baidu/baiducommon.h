@@ -56,11 +56,14 @@ std::optional<ShareLink> parseShareLink(const QUrl &url);
 struct Credentials {
     QString cookie;
     QString userAgent;
-    QString source;                  // "firefox" | "manual" | ""
+    QString source;                  // "browser" | "firefox" | "manual" | ""
     bool loggedIn() const;           // carries BDUSS
 };
 QString keepLoginCookies(const QString &header);   // BDUSS, STOKEN, BAIDUID (+ _BFESS), PANPSC
 Credentials loadCredentials(const Settings &s);
+// For a job: the Cookie core put on the task from the browser login (CookieSource, #32) first, when it carries
+// BDUSS and the settings are not manual; else loadCredentials(s). Once per job start.
+Credentials loadCredentials(const Settings &s, const QHash<QString, QString> &taskHeaders);
 
 enum class ApiStep : std::uint8_t { Account, Verify, List, Sign, Direct, Folder, Save, Task, DriveList, Link, Delete };
 QString stepTitle(ApiStep step);

@@ -488,6 +488,16 @@ void TstQuark::firefoxCookies()
     const quark::Credentials ff = quark::loadCredentials(us);
     QCOMPARE(ff.source, QStringLiteral("firefox"));
     QCOMPARE(ff.cookie, QStringLiteral("__puus=fromdrive; u=1"));
+
+    // A job takes the browser login core put on the task first (CookieSource), Firefox when there is none;
+    // manual settings ignore it.
+    const quark::Credentials fromTask = quark::loadCredentials(us, {{"cookie", " __puus=task "}});
+    QCOMPARE(fromTask.source, QStringLiteral("browser"));
+    QCOMPARE(fromTask.cookie, QStringLiteral("__puus=task"));
+    QVERIFY(fromTask.userAgent.contains("uc-cloud-drive"));
+    QCOMPARE(quark::loadCredentials(us, {{"Referer", "x"}}).source, QStringLiteral("firefox"));
+    const quark::Settings manual = quark::Settings::fromJson({{"cookieSource", "manual"}, {"cookie", "m=1"}});
+    QCOMPARE(quark::loadCredentials(manual, {{"Cookie", "__puus=task"}}).cookie, QStringLiteral("m=1"));
 }
 
 void TstQuark::directNoSave()

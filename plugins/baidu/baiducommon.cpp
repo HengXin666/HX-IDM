@@ -174,6 +174,19 @@ Credentials loadCredentials(const Settings &s)
     return c;
 }
 
+Credentials loadCredentials(const Settings &s, const QHash<QString, QString> &taskHeaders)
+{
+    if (s.cookieSource != CookieSource::Manual) {
+        Credentials c;
+        c.userAgent = s.userAgent.isEmpty() ? kDesktopUa : s.userAgent;
+        c.cookie = keepLoginCookies(quark::cookieHeader(taskHeaders));
+        c.source = QStringLiteral("browser");
+        if (c.loggedIn())
+            return c;
+    }
+    return loadCredentials(s);
+}
+
 QString stepTitle(ApiStep step)
 {
     switch (step) {

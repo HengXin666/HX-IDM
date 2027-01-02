@@ -98,7 +98,7 @@ void BaiduJob::begin()
         m_ledger.passcode = !m_link.passcode.isEmpty() ? m_link.passcode
                                                        : m_ctx.spec.options.value(QStringLiteral("share.code")).toString().trimmed();
     m_link.passcode = m_ledger.passcode;
-    const Credentials creds = loadCredentials(m_settings);
+    const Credentials creds = loadCredentials(m_settings, m_ctx.spec.headers);
     if (!creds.loggedIn())
         return fail(notLoggedIn(QStringLiteral("没找到 BDUSS Cookie")));
     m_api = std::make_unique<Api>(m_settings.apiBase, creds, m_settings.accessToken);

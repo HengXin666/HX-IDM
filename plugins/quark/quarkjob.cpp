@@ -99,7 +99,7 @@ void QuarkJob::begin()
     m_pwdId = link->pwdId;
     if (m_ledger.passcode.isEmpty())
         m_ledger.passcode = link->passcode;
-    const Credentials creds = loadCredentials(m_settings);
+    const Credentials creds = loadCredentials(m_settings, m_ctx.spec.headers);
     // Without a login only the direct path can work (as a guest, small files); saving always needs one.
     const bool guestOk = m_settings.directLink && m_ledger.mode != Mode::Save;
     if (!creds.valid() && !guestOk)

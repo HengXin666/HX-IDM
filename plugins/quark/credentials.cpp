@@ -174,3 +174,28 @@ Credentials loadCredentials(const Settings &s)
 }
 
 } // namespace hxidm::quark
+
+namespace hxidm::quark {
+
+QString cookieHeader(const QHash<QString, QString> &headers)
+{
+    for (auto it = headers.begin(); it != headers.end(); ++it)
+        if (it.key().compare(QLatin1String("Cookie"), Qt::CaseInsensitive) == 0)
+            return it.value().trimmed();
+    return {};
+}
+
+Credentials loadCredentials(const Settings &s, const QHash<QString, QString> &taskHeaders)
+{
+    const QString browser = s.cookieSource == CookieSource::Manual ? QString() : cookieHeader(taskHeaders);
+    if (browser.isEmpty())
+        return loadCredentials(s);
+    Credentials c;
+    const auto env = parseConfigEnv(s.configEnv);
+    c.userAgent = !s.userAgent.isEmpty() ? s.userAgent : env.value(s.profile.envPrefix + QStringLiteral("_UA"), s.profile.userAgent);
+    c.cookie = browser;
+    c.source = QStringLiteral("browser");
+    return c;
+}
+
+} // namespace hxidm::quark
