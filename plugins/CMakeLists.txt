@@ -94,3 +94,18 @@ qt_add_plugin(hxidm_browser_session CLASS_NAME BrowserSessionPlugin
 target_link_libraries(hxidm_browser_session PRIVATE hxidm_browser_core)
 set_target_properties(hxidm_browser_session PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
 target_sources(hxidm_browser_session PRIVATE browser-session/browser-session.json)
+
+# 百度网盘 share engine (plugins/baidu): its own protocol; reuses the Quark family's ledger and Firefox cookie reader.
+qt_add_library(hxidm_baidu_core STATIC
+    baidu/baiducommon.h baidu/baiducommon.cpp
+    baidu/baiduapi.h baidu/baiduapi.cpp
+    baidu/baidujob.h baidu/baidujob.cpp
+    baidu/baiduengine.h baidu/baiduengine.cpp)
+target_include_directories(hxidm_baidu_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/baidu)
+target_link_libraries(hxidm_baidu_core PUBLIC hxidm_quark_core)
+set_target_properties(hxidm_baidu_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+qt_add_plugin(hxidm_baidu CLASS_NAME BaiduPlugin baidu/baiduplugin.h)
+target_link_libraries(hxidm_baidu PRIVATE hxidm_baidu_core)
+set_target_properties(hxidm_baidu PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
+target_sources(hxidm_baidu PRIVATE baidu/baidu.json)
