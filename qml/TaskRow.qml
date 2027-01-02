@@ -189,18 +189,22 @@ FocusScope {
                     dot: row.badge.dot
                 }
             }
+            // made only while bytes move by ranges (a queued, finished or failed row has none)
             Item {
                 Layout.fillWidth: true
-                implicitHeight: map.implicitHeight
+                implicitHeight: mapLoader.item ? mapLoader.item.implicitHeight : 0
                 visible: row.bySegments
-                SegmentMap {
-                    id: map
-                    objectName: "segmentMap"
+                Loader {
+                    id: mapLoader
                     width: parent.width
-                    hoverEnabled: false
-                    thickness: row.compact ? 3 : 4
-                    segments: row.bySegments ? row.mapSegments : []
-                    total: row.bySegments ? row.model.total : 0
+                    active: row.bySegments
+                    sourceComponent: SegmentMap {
+                        objectName: "segmentMap"
+                        hoverEnabled: false
+                        thickness: row.compact ? 3 : 4
+                        segments: row.bySegments ? row.mapSegments : []
+                        total: row.bySegments ? row.model.total : 0
+                    }
                 }
                 // where one file ends and the next begins: real byte positions, not decoration
                 Repeater {
@@ -252,40 +256,28 @@ FocusScope {
                 Row {
                     visible: row.showSpeed
                     spacing: Theme.space3
-                    Repeater {
-                        model: [
-                            {
-                                icon: "arrow-down",
-                                v: row.model.downSpeed,
-                                tint: Theme.chart2,
-                                on: row.taskState === "downloading"
-                            },
-                            {
-                                icon: "arrow-up",
-                                v: row.model.upSpeed,
-                                tint: Theme.chart1,
-                                on: row.model.upSpeed > 0 || row.taskState === "seeding"
-                            }
-                        ]
-                        delegate: Row {
-                            id: speedItem
-                            required property var modelData
-                            visible: modelData.on
-                            spacing: 2
-                            Icon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: speedItem.modelData.icon
-                                size: 12
-                                color: speedItem.modelData.tint
-                            }
-                            Text {
-                                text: HxUtil.formatSpeed(speedItem.modelData.v)
-                                color: Theme.foreground
-                                font.pixelSize: Theme.fontCaption
-                                font.features: {
-                                    "tnum": 1
-                                }
-                            }
+                    // two fixed items, not a Repeater over a literal: that array is new on every speed tick and
+                    // theme change, and a Repeater makes its delegates again each time
+                    Row {
+                        visible: row.taskState === "downloading"
+                        spacing: 2
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-down"; size: 12; color: Theme.chart2 }
+                        Text {
+                            text: HxUtil.formatSpeed(row.model.downSpeed)
+                            color: Theme.foreground
+                            font.pixelSize: Theme.fontCaption
+                            font.features: { "tnum": 1 }
+                        }
+                    }
+                    Row {
+                        visible: row.model.upSpeed > 0 || row.taskState === "seeding"
+                        spacing: 2
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-up"; size: 12; color: Theme.chart1 }
+                        Text {
+                            text: HxUtil.formatSpeed(row.model.upSpeed)
+                            color: Theme.foreground
+                            font.pixelSize: Theme.fontCaption
+                            font.features: { "tnum": 1 }
                         }
                     }
                     Text {
@@ -303,71 +295,83 @@ FocusScope {
             }
         }
 
-        Button {
-            objectName: "inlineButton"
-            visible: row.acts.inline !== null
-            size: "sm"
-            focusPolicy: Qt.NoFocus
-            kind: row.acts.inline ? row.acts.inline.kind : "secondary"
-            iconName: row.acts.inline ? row.acts.inline.icon : ""
-            text: row.acts.inline ? row.acts.inline.text : ""
-            onClicked: row.actionRequested(row.acts.inline.id)
+        // 更换链接… / 重试: only a failed row has one, so only a failed row makes it
+        Loader {
+            active: row.acts.inline !== null
+            visible: active
+            sourceComponent: Button {
+                objectName: "inlineButton"
+                size: "sm"
+                focusPolicy: Qt.NoFocus
+                kind: row.acts.inline ? row.acts.inline.kind : "secondary"
+                iconName: row.acts.inline ? row.acts.inline.icon : ""
+                text: row.acts.inline ? row.acts.inline.text : ""
+                onClicked: row.actionRequested(row.acts.inline.id)
+            }
         }
 
         // fixed width (three 28 px buttons) so badges line up whichever buttons a state has
         Item {
             Layout.preferredWidth: 88
             Layout.preferredHeight: 28
-            Row {
-                id: actions
-                anchors.right: parent.right
-                spacing: 2
+            // made the first time the row is hovered, selected or focused: each IconButton carries its own tooltip popup,
+            // and four of them per row were most of what a new row cost (a burst of added tasks, a long list)
+            Loader {
+                id: actionsLoader
                 readonly property bool shown: row.hovered || row.selected || row.activeFocus
-                opacity: shown ? 1 : 0
-                // hidden, not just transparent: an unseen row's icons must not draw over the list
-                visible: opacity > 0
-                enabled: shown
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Theme.durFast
+                anchors.right: parent.right
+                active: false
+                onShownChanged: if (shown) active = true
+                Component.onCompleted: if (shown) active = true
+                sourceComponent: Row {
+                    id: actions
+                    spacing: 2
+                    opacity: actionsLoader.shown ? 1 : 0
+                    // hidden, not just transparent: an unseen row's icons must not draw over the list
+                    visible: opacity > 0
+                    enabled: actionsLoader.shown
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Theme.durFast
+                        }
                     }
-                }
-                IconButton {
-                    objectName: "toggleButton"
-                    size: 28
-                    visible: row.acts.toggle !== null
-                    focusPolicy: Qt.NoFocus
-                    iconName: row.acts.toggle ? row.acts.toggle.icon : ""
-                    tip: row.acts.toggle ? row.acts.toggle.text : ""
-                    onClicked: row.actionRequested(row.acts.toggle.id)
-                }
-                IconButton {
-                    objectName: "openButton"
-                    size: 28
-                    visible: row.acts.open
-                    focusPolicy: Qt.NoFocus
-                    iconName: "external-link"
-                    tip: qsTr("打开文件")
-                    onClicked: row.actionRequested("open")
-                }
-                IconButton {
-                    objectName: "folderButton"
-                    size: 28
-                    focusPolicy: Qt.NoFocus
-                    iconName: "folder-open"
-                    tip: qsTr("打开所在文件夹")
-                    onClicked: row.actionRequested("folder")
-                }
-                IconButton {
-                    id: more
-                    objectName: "moreButton"
-                    size: 28
-                    focusPolicy: Qt.NoFocus
-                    iconName: "ellipsis"
-                    tip: qsTr("更多")
-                    onClicked: {
-                        const p = more.mapToItem(row, 0, more.height);
-                        row.menuRequested(p.x, p.y);
+                    IconButton {
+                        objectName: "toggleButton"
+                        size: 28
+                        visible: row.acts.toggle !== null
+                        focusPolicy: Qt.NoFocus
+                        iconName: row.acts.toggle ? row.acts.toggle.icon : ""
+                        tip: row.acts.toggle ? row.acts.toggle.text : ""
+                        onClicked: row.actionRequested(row.acts.toggle.id)
+                    }
+                    IconButton {
+                        objectName: "openButton"
+                        size: 28
+                        visible: row.acts.open
+                        focusPolicy: Qt.NoFocus
+                        iconName: "external-link"
+                        tip: qsTr("打开文件")
+                        onClicked: row.actionRequested("open")
+                    }
+                    IconButton {
+                        objectName: "folderButton"
+                        size: 28
+                        focusPolicy: Qt.NoFocus
+                        iconName: "folder-open"
+                        tip: qsTr("打开所在文件夹")
+                        onClicked: row.actionRequested("folder")
+                    }
+                    IconButton {
+                        id: more
+                        objectName: "moreButton"
+                        size: 28
+                        focusPolicy: Qt.NoFocus
+                        iconName: "ellipsis"
+                        tip: qsTr("更多")
+                        onClicked: {
+                            const p = more.mapToItem(row, 0, more.height);
+                            row.menuRequested(p.x, p.y);
+                        }
                     }
                 }
             }

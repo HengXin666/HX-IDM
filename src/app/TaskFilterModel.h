@@ -31,6 +31,7 @@ public:
     void setSortKey(const QString &key);
     bool sortDescending() const { return descending_; }
     void setSortDescending(bool on);
+    void setSourceModel(QAbstractItemModel *model) override;
     int count() const { return rowCount(); }
 
     Q_INVOKABLE qulonglong idAt(int row) const;
@@ -53,6 +54,7 @@ protected:
     bool lessThan(const QModelIndex &left, const QModelIndex &right) const override;
 
 private:
+    void tellSortFilterRoles();   // TaskListModel: which role changes need a re-sort / re-filter
     QString filter_ = QStringLiteral("all");
     QString search_;
     bool group_ = false;

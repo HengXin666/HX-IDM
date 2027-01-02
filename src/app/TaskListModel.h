@@ -15,6 +15,9 @@
 // Qt::DisplayRole, the proxy's sort / filter trigger). The list roles (files, segments, segmentsLevels, mapParts)
 // are built once per change and handed out as the same shared QVariantList: QML reads the whole role again on every
 // element access (files[i]), which made a multi-file row O(segments²) per tick (#26).
+// category is cached per row and computed again only when the name or the file layout moves; recount (the sidebar)
+// reads the cache, and the queued rows' waitReason notices are sent once per event-loop turn, so a burst of added
+// tasks costs O(n) instead of O(n²).
 // statesOf(ids) → state keys in id order ("" for a gone id); stateRev bumps when a task's state changes or a task is
 // added / removed, never for progress, so bindings over a selection re-run only then.
 #pragma once
@@ -23,6 +26,7 @@
 
 #include <QAbstractListModel>
 #include <QPointer>
+#include <QSet>
 
 namespace hxidm::app {
 
@@ -53,6 +57,8 @@ public:
     Q_INVOKABLE QStringList statesOf(const QVariantList &ids) const;
     QVariantMap counts() const { return counts_; }
     int stateRev() const { return stateRev_; }
+    // The roles TaskFilterModel sorts and filters by: a change to one of them carries Qt::DisplayRole (its trigger).
+    void setSortFilterRoles(QList<int> roles) { sortFilterRoles_ = std::move(roles); }
     // Queue limits / schedules changed: queued rows get their waitReason again.
     void refreshWaitReasons();
     QString waitReason(const TaskSnapshot &t) const;
@@ -73,7 +79,8 @@ private:
     void onRemoved(TaskId id);
     void recount();
     void bumpStateRev();
-    void touchQueued(const QString &queue);   // waitReason of that queue's queued rows (all queues when empty)
+    void touchQueued(const QString &queue);   // waitReason of that queue's queued rows (all queues when empty), batched
+    void flushQueued();
 
     // the list roles of one row, built on first read after a change
     struct ListRoles {
@@ -84,6 +91,12 @@ private:
     QPointer<TaskManager> tasks_;
     QList<TaskSnapshot> rows_;
     mutable QList<ListRoles> lists_;   // parallel to rows_
+    QStringList cats_;                 // parallel to rows_: categoryOf(row)
+    QSet<QString> touchQueues_;        // queues whose queued rows get a waitReason notice on the next turn
+    bool touchAll_ = false;
+    bool touchPending_ = false;
+    QList<int> sortFilterRoles_{StateRole, CategoryRole, QueueRole, NameRole, SourceRole, SeriesRole, CreatedRole,
+                                TotalRole, ProgressRole};
     QVariantMap counts_;
     QHash<QString, int> slotsTaken_;   // per queue: tasks holding a slot
     int stateRev_ = 0;

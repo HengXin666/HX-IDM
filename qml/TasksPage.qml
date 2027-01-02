@@ -375,6 +375,9 @@ Page {
                 currentIndex: -1
                 keyNavigationEnabled: false
                 boundsBehavior: Flickable.StopAtBounds
+                // rows scrolled or pushed out are kept for the next row instead of being made again (a new task at
+                // the top pushes one out at the bottom)
+                reuseItems: true
                 // scrolling lands on whole rows
                 snapMode: ListView.SnapToItem
                 // the details pane opening shrinks the list: keep the current row whole and in view
