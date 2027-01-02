@@ -12,6 +12,7 @@ struct TestRoute {
     QByteArray contentType = "text/html; charset=utf-8";
     QByteArray body;
     QByteArray requiredCookie;   // non-empty: 403 unless the Cookie header equals it
+    QList<QByteArray> extraHeaders;   // raw "Name: value" lines (Location, Set-Cookie, ...)
 };
 
 struct TestRequest {
@@ -79,8 +80,11 @@ private:
                                                 : m_routes.value(path, TestRoute{404, "text/plain", "not found", {}});
         if (!r.requiredCookie.isEmpty() && req.headers.value("cookie") != r.requiredCookie)
             r = TestRoute{403, "text/plain", "forbidden", {}};
+        QByteArray extra;
+        for (const QByteArray &h : r.extraHeaders)
+            extra += h + "\r\n";
         s->write("HTTP/1.1 " + QByteArray::number(r.status) + " X\r\nContent-Type: " + r.contentType
-                 + "\r\nContent-Length: " + QByteArray::number(r.body.size()) + "\r\nConnection: close\r\n\r\n" + r.body);
+                 + "\r\n" + extra + "Content-Length: " + QByteArray::number(r.body.size()) + "\r\nConnection: close\r\n\r\n" + r.body);
         s->disconnectFromHost();
     }
     QHash<QByteArray, TestRoute> m_routes;

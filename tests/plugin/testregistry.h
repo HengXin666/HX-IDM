@@ -40,6 +40,21 @@ public:
     QList<hxidm::Engine *> engines() const override { return m_engines; }
     void addCookieSource(hxidm::CookieSource *c) override { m_cookies << c; }
     QList<hxidm::CookieSource *> cookieSources() const override { return m_cookies; }
+    // By id, whatever the url: fake servers live on 127.0.0.1, which no site plugin's matches cover
+    hxidm::Resolver *resolver(const QString &id) const
+    {
+        for (hxidm::Resolver *r : m_resolvers)
+            if (r->id() == id)
+                return r;
+        return nullptr;
+    }
+    hxidm::Accelerator *accelerator(const QString &id) const
+    {
+        for (hxidm::Accelerator *a : m_accelerators)
+            if (a->id() == id)
+                return a;
+        return nullptr;
+    }
 
 private:
     QList<hxidm::Engine *> m_engines;

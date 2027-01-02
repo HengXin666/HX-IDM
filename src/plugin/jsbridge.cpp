@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QNetworkCookie>
 #include <QNetworkReply>
 #include <QTimer>
 #include <QUrl>
@@ -37,8 +38,13 @@ QJsonObject replyToJson(QNetworkReply *reply)
         const QString v = QString::fromUtf8(value);
         headers.insert(key, prev.isEmpty() ? v : prev + QStringLiteral(", ") + v);
     }
+    // Set-Cookie as name -> value, so a script can carry a session by hand (credentials: 'omit')
+    QJsonObject cookies;
+    for (const QNetworkCookie &c : reply->header(QNetworkRequest::SetCookieHeader).value<QList<QNetworkCookie>>())
+        cookies.insert(QString::fromUtf8(c.name()), QString::fromUtf8(c.value()));
     return {
         {QStringLiteral("status"), status.toInt()},
+        {QStringLiteral("cookies"), cookies},
         {QStringLiteral("url"), reply->url().toString()},
         {QStringLiteral("headers"), headers},
         {QStringLiteral("text"), QString::fromUtf8(reply->read(kMaxBodyBytes))},
@@ -76,6 +82,15 @@ void JsBridge::fetch(const QString &url, const QString &optionsJson, const QJSVa
     const QJsonObject headers = options.value(QLatin1String("headers")).toObject();
     for (auto it = headers.begin(); it != headers.end(); ++it)
         request.setRawHeader(it.key().toUtf8(), it.value().toString().toUtf8());
+    // redirect: 'manual' returns the 3xx itself (read headers.location); default follows like a browser
+    if (options.value(QLatin1String("redirect")).toString() == QLatin1String("manual"))
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    // credentials: 'omit' keeps the plugin's shared cookie jar out: only the Cookie header given is sent,
+    // and Set-Cookie is not stored
+    if (options.value(QLatin1String("credentials")).toString() == QLatin1String("omit")) {
+        request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+        request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    }
     const QByteArray method = options.value(QLatin1String("method")).toString(QStringLiteral("GET")).toUpper().toUtf8();
     const QByteArray body = options.value(QLatin1String("body")).toString().toUtf8();
 

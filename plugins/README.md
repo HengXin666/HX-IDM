@@ -135,7 +135,7 @@ needs-login), 用读到的登录 cookie 列一次网盘根目录判断 可用 / 
 
 | API | 说明 |
 |---|---|
-| `hx.fetch(url, {method, headers, body})` | 返回 Promise `{status, ok, url (重定向后的), headers (小写键), text, json()}`. 只允许 http / https; 网络错误时 reject; 单次超时同调用超时; 响应最多读 16 MiB |
+| `hx.fetch(url, {method, headers, body, redirect, credentials})` | 返回 Promise `{status, ok, url (重定向后的), headers (小写键), cookies (本次响应 Set-Cookie 的 名→值), text, json()}`. `redirect: 'manual'` 不跟跳, 直接返回 3xx (读 `headers.location`); `credentials: 'omit'` 不用插件共享的 cookie jar (只发 `headers.Cookie`, 也不存响应的 cookie), 自己管 cookie 的插件用它. 只允许 http / https; 网络错误时 reject; 单次超时同调用超时; 响应最多读 16 MiB |
 | `hx.settings` | 只读对象: schema 默认值 + 用户设置. 用户改设置后立即生效 |
 | `hx.cookies(domain)` | 取 cookie: 先查 `settings.cookies[domain]`, 再用本次 `resolve` 传入的 `Cookie` 头, 最后 `settings.cookie`. (占位实现, 以后接浏览器扩展的 cookie) |
 | `hx.log(...args)` / `console.log` | 写到程序日志 (`hxidm.plugin`) 和插件页 |
