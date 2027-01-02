@@ -198,12 +198,18 @@ ColumnLayout {
                 onAction: app.plugins.reload(card.index)
             }
 
-            PluginForm {
+            // made when the card's settings are first opened
+            Loader {
                 Layout.fillWidth: true
-                visible: card.open && card.fields.length > 0
-                opacity: card.model.enabled ? 1 : 0.6
-                fields: card.fields
-                onEdited: (key, value) => app.plugins.setField(card.index, key, value)
+                active: false
+                readonly property bool wanted: card.open && card.fields.length > 0
+                onWantedChanged: if (wanted) active = true
+                visible: wanted
+                sourceComponent: PluginForm {
+                    opacity: card.model.enabled ? 1 : 0.6
+                    fields: card.fields
+                    onEdited: (key, value) => app.plugins.setField(card.index, key, value)
+                }
             }
         }
     }
