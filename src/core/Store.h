@@ -28,8 +28,11 @@ public:
     Store(const Store &) = delete;
     Store &operator=(const Store &) = delete;
 
+    // Reads the schema version before writing anything; a store newer than this build, or one that cannot be opened
+    // or migrated, is closed again untouched and error() says why.
     bool open(const QString &path);
     bool isOpen() const;
+    QString error() const { return m_error; }
     int schemaVersion() const;
     QString journalMode() const;
 
@@ -54,8 +57,10 @@ public:
 private:
     bool migrate();
     bool exec(const QString &sql) const;
+    bool fail(const QString &why);
 
     QString m_connection;
+    QString m_error;
     QSqlDatabase m_db;
 };
 
