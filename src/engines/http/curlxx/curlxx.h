@@ -260,6 +260,8 @@ public:
     ~Multi();
 
     Result<void> pipelining(Pipelining p);
+    // Connections kept open, busy or idle: when one more goes idle, the oldest idle one is closed.
+    Result<void> maxConnects(long n);
     Result<void> add(Easy &e);      // e must stay at its address until remove() (or its destruction)
     Result<void> remove(Easy &e);
     Result<int> perform();          // running transfers

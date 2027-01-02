@@ -496,6 +496,11 @@ Result<void> Multi::pipelining(Pipelining p)
                                     long(p == Pipelining::Nothing ? CURLPIPE_NOTHING : CURLPIPE_MULTIPLEX)));
 }
 
+Result<void> Multi::maxConnects(long n)
+{
+    return checkM(curl_multi_setopt(m_.get(), CURLMOPT_MAXCONNECTS, n));
+}
+
 Result<void> Multi::add(Easy &e)
 {
     if (!e.raw())
