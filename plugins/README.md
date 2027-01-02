@@ -7,7 +7,7 @@
 | 脚本插件 | 一个目录: `manifest.json` + `main.js`, 跑在 QJSEngine 里 | 站点解析, 网盘直链, 镜像规则, 大部分扩展 |
 | C++ 插件 | Qt 插件动态库 (`.so` / `.dll` / `.dylib`), 实现 `hxidm::Plugin` | 新协议引擎, 要用原生库或高性能的场景 |
 
-搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.2` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
+搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.3` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
 
 插件可在运行时启用 / 禁用 / 重新加载 / 修改设置 (设置页由 `settings` schema 自动生成, 持久化在数据库里). 插件出错 (语法错误, 抛异常, 超时, 死循环) 只会让这次调用失败, 不会拖垮程序.
 
@@ -20,6 +20,7 @@
 | `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
 | `qq-flash-transfer` | JS resolver | QQ 闪传分享链接 `qfile.qq.com/q/<code>` -> 直链: 免登录, 递归子文件夹, 按 sha1 去重 |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
+| `browser-session` | C++ cookie source | 本机 Firefox 正在用的配置: 打开的标签页给「浏览器」页, 登录 Cookie 给解析和下载 (只读副本, 可按站点关掉). 见 [docs/plugins/browser-session.md](../docs/plugins/browser-session.md) |
 | `quark` | C++ engine + hook | 夸克网盘分享: 转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
 
 ## 脚本插件

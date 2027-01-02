@@ -140,7 +140,7 @@ deploy_fcitx() {
 verify_appdir() {
     local f missing=0 out bad
     log "check AppDir"
-    for f in usr/bin/hxidm usr/bin/qt.conf usr/bin/plugins/libhxidm_hello_hook.so usr/bin/plugins/libhxidm_quark.so \
+    for f in usr/bin/hxidm usr/bin/qt.conf usr/bin/plugins/libhxidm_hello_hook.so usr/bin/plugins/libhxidm_quark.so usr/bin/plugins/libhxidm_browser_session.so \
         usr/bin/plugins/quark/quark-unpack.py \
         usr/bin/plugins/generic-media-sniffer/manifest.json usr/bin/plugins/mirror-list/main.js \
         usr/lib/libQt6Quick.so.6 usr/lib/libQt6DBus.so.6 usr/lib/libQt6HttpServer.so.6 usr/lib/libQt6WebSockets.so.6 \

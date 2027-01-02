@@ -53,3 +53,21 @@ foreach(p ${HXIDM_JS_PLUGINS})
     endforeach()
 endforeach()
 add_custom_target(hxidm_js_plugins ALL DEPENDS ${_copied})
+
+# Browser session (plugins/browser-session): Firefox tabs + cookies as a CookieSource. The reader is a static lib the
+# tests and `hxidm-cli browser-tabs` link directly; the module wraps it.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LZ4 REQUIRED IMPORTED_TARGET liblz4)
+qt_add_library(hxidm_browser_core STATIC
+    browser-session/cookiejar.h browser-session/cookiejar.cpp
+    browser-session/firefox.h browser-session/firefox.cpp
+    browser-session/firefoxsession.h browser-session/firefoxsession.cpp)
+target_include_directories(hxidm_browser_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/browser-session)
+target_link_libraries(hxidm_browser_core PUBLIC hxidm::contract Qt6::Sql PRIVATE PkgConfig::LZ4)
+set_target_properties(hxidm_browser_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+qt_add_plugin(hxidm_browser_session CLASS_NAME BrowserSessionPlugin
+    browser-session/browsersessionplugin.h browser-session/browsersessionplugin.cpp)
+target_link_libraries(hxidm_browser_session PRIVATE hxidm_browser_core)
+set_target_properties(hxidm_browser_session PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
+target_sources(hxidm_browser_session PRIVATE browser-session/browser-session.json)

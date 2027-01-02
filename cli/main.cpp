@@ -1,5 +1,6 @@
 // hxidm-cli: drive a running HX-IDM over its REST API.
 // Env: HXIDM_URL (default http://127.0.0.1:17800), HXIDM_TOKEN. Exit codes: 0 ok, 1 error, 2 usage, 3 auth.
+#include "browsertabs.h"
 #include "commands.h"
 
 #include <hxidm/version.h>
@@ -20,7 +21,9 @@ int main(int argc, char **argv)
     p.setApplicationDescription(QStringLiteral(
         "HX-IDM command line client.\n\nCommands:\n  ping\n  add <url...> [--out NAME] [--dir DIR] [--queue Q] [--passcode CODE]\n"
         "      a netdisk share link (https://pan.quark.cn/s/...) goes to its plugin; --passcode adds ?pwd=CODE\n"
-        "  list [--json]\n  pause <id>\n  resume <id>\n  remove <id> [--delete-files]"));
+        "  list [--json]\n  pause <id>\n  resume <id>\n  remove <id> [--delete-files]\n"
+        "  browser-tabs [--profile DIR] [--cookies-for URL]... [--json]\n"
+        "      local, no server: the Firefox profile in use, its open tabs, and the cookie names a url would get"));
     p.addHelpOption();
     p.addVersionOption();
     const QCommandLineOption json(QStringLiteral("json"), QStringLiteral("Print raw JSON."));
@@ -31,8 +34,13 @@ int main(int argc, char **argv)
     const QCommandLineOption passcode(QStringLiteral("passcode"), QStringLiteral("add: share extraction code (提取码)."),
                                       QStringLiteral("code"));
     const QCommandLineOption del(QStringLiteral("delete-files"), QStringLiteral("remove: also delete files."));
-    p.addOptions({json, url, out, dir, queue, passcode, del});
-    p.addPositionalArgument(QStringLiteral("command"), QStringLiteral("ping | add | list | pause | resume | remove"));
+    const QCommandLineOption profile(QStringLiteral("profile"), QStringLiteral("browser-tabs: Firefox profile folder."),
+                                     QStringLiteral("dir"));
+    const QCommandLineOption cookiesFor(QStringLiteral("cookies-for"),
+                                        QStringLiteral("browser-tabs: list the cookie names this url gets (repeatable)."),
+                                        QStringLiteral("url"));
+    p.addOptions({json, url, out, dir, queue, passcode, del, profile, cookiesFor});
+    p.addPositionalArgument(QStringLiteral("command"), QStringLiteral("ping | add | list | pause | resume | remove | browser-tabs"));
     p.process(app);
 
     QTextStream so(stdout), se(stderr);
@@ -41,6 +49,8 @@ int main(int argc, char **argv)
         se << p.helpText();
         return 2;
     }
+    if (args.first() == QLatin1String("browser-tabs"))
+        return cli::browserTabs(p.value(profile), p.values(cookiesFor), p.isSet(json), so, se);
     api::ApiClient env = api::ApiClient::fromEnvironment();
     const api::ApiClient client = p.isSet(url) ? api::ApiClient(QUrl(p.value(url)), qEnvironmentVariable("HXIDM_TOKEN")) : env;
     const QString cmd = args.first();
