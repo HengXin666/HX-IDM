@@ -31,7 +31,7 @@ target_compile_definitions(tst_unpack PRIVATE HXIDM_BUILT_PLUGINS="${HXIDM_PLUGI
 add_dependencies(tst_unpack hxidm_unpack)
 add_test(NAME plugin.unpack COMMAND tst_unpack)
 set_tests_properties(plugin.unpack PROPERTIES TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-qt_add_executable(tst_netdisk tst_netdisk.cpp testhttpserver.h testregistry.h testdata.h)
+qt_add_executable(tst_netdisk tst_netdisk.cpp testhttpserver.h testregistry.h testdata.h testlanzou.h)
 target_link_libraries(tst_netdisk PRIVATE hxidm_plugin Qt6::Test Qt6::Network)
 target_compile_definitions(tst_netdisk PRIVATE HXIDM_SOURCE_PLUGINS="${PROJECT_SOURCE_DIR}/plugins")
 add_test(NAME plugin.netdisk COMMAND tst_netdisk)

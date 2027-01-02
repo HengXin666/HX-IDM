@@ -12,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
+
 using namespace hxidm;
 using namespace hxidm::plugin;
 using namespace std::chrono_literals;
@@ -203,7 +205,8 @@ private slots:
         PluginHost h(reg, {QStringLiteral(HXIDM_SOURCE_PLUGINS)}, st);
         h.loadAll();
         const QString id = QStringLiteral("hx.netdisk-template");
-        QCOMPARE(h.upstreams().size(), 1);
+        const auto all = h.upstreams();   // other bundled plugins declare theirs too
+        QCOMPARE(std::count_if(all.begin(), all.end(), [&](const PluginUpstream &u) { return u.pluginId == id; }), 1);
         const int before = hits("/api/user");
         QCOMPARE(testdata::await(h.probeUpstream(id, "api")).health, UpstreamHealth::NeedsLogin);
         QCOMPARE(hits("/api/user"), before);   // no cookie, no request

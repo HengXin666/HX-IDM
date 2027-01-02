@@ -55,9 +55,9 @@ private slots:
     void loadsBundledScriptPlugins()
     {
         const auto list = host->plugins();
-        QCOMPARE(list.size(), 5);
-        for (const char *id : {"hx.generic-media-sniffer", "hx.mikuclub", "hx.mirror-list", "hx.netdisk-template",
-                               "hx.qq-flash-transfer"}) {
+        QCOMPARE(list.size(), 6);
+        for (const char *id : {"hx.generic-media-sniffer", "hx.lanzou", "hx.mikuclub", "hx.mirror-list",
+                               "hx.netdisk-template", "hx.qq-flash-transfer"}) {
             const PluginRecord *r = record(list, QLatin1String(id));
             QVERIFY2(r, id);
             QVERIFY2(r->error.isEmpty(), qPrintable(r->error));

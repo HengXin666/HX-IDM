@@ -65,7 +65,7 @@ set_target_properties(hxidm_uc PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGI
 target_sources(hxidm_uc PRIVATE quark/uc.json)
 add_dependencies(hxidm_uc hxidm_quark_unpack)
 
-set(HXIDM_JS_PLUGINS generic-media-sniffer mikuclub mirror-list netdisk-template qq-flash-transfer)
+set(HXIDM_JS_PLUGINS generic-media-sniffer lanzou mikuclub mirror-list netdisk-template qq-flash-transfer)
 set(_copied)
 foreach(p ${HXIDM_JS_PLUGINS})
     foreach(f manifest.json main.js)

@@ -19,6 +19,7 @@
 | `mirror-list` | JS accelerator | 按 `{from 正则, to 模板}` 规则生成镜像地址, 追加到下载源 |
 | `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
 | `qq-flash-transfer` | JS resolver | QQ 闪传分享链接 `qfile.qq.com/q/<code>` -> 直链: 免登录, 递归子文件夹, 按 sha1 去重 |
+| `lanzou` | JS resolver + accelerator | 蓝奏云分享 -> 直链: 免登录, 提取码, 文件夹 (每个文件下载开始时再取直链), 自动过阿里云 WAF. 见 [docs/plugins/lanzou.md](../docs/plugins/lanzou.md) |
 | `mikuclub` | JS resolver | 终音社文章页 `mikuclub.*/<id>` → 每个下载点一项: 网盘分享 (访问码补成 `?pwd=`, 交给网盘插件) / 直链 / 磁力, `extra` 带 `group.name` (文章标题) `share.code` `unpack.password`; 要浏览器登录 Cookie, 没有或失效 → needsLogin. 最新发布 / 分区列表页 → 当页文章供勾选 |
 | `unpack` | C++ hook | 下载完自动解压: 按内容认包 (伪装 mp4/txt, 分卷, 嵌套 3 层), 用 HX-Erabu 解到 `<文章名或包名>/`, 状态写进任务日志. 见 [docs/plugins/unpack.md](../docs/plugins/unpack.md) |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
