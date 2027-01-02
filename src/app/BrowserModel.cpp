@@ -80,12 +80,16 @@ QString withCode(const Downloadable &d)
 BrowserModel::BrowserModel(TaskManager *tasks, AppSettings *settings, QObject *parent)
     : QObject(parent), m_tm(tasks), m_settings(settings)
 {
+    m_flush = new QTimer(this);
+    m_flush->setSingleShot(true);
+    m_flush->setInterval(250);
+    connect(m_flush, &QTimer::timeout, this, &BrowserModel::flushItems);
     auto *again = new QTimer(this);   // task list changes: statuses follow, at most 4 times a second
     again->setSingleShot(true);
     again->setInterval(250);
     connect(again, &QTimer::timeout, this, [this] {
-        updateStatus();
-        emit changed();
+        if (updateStatus())
+            touchItems();
     });
     const auto soon = [this, again] {
         if (!m_items.isEmpty() && !again->isActive())
@@ -132,6 +136,8 @@ void BrowserModel::refreshTabs()
     }).then(this, [this, gen, sources](const std::pair<QList<BrowserPage>, int> &r) {
         if (gen != m_tabsGen)
             return;
+        m_flush->stop();
+        m_itemsDirty = false;   // rebuilt below
         m_loadingTabs = false;
         m_tabsMs = r.second;
         QList<Tab> tabs;
@@ -151,13 +157,45 @@ void BrowserModel::refreshTabs()
             tabs.append(t);
         }
         m_tabs = tabs;
+        m_exists.clear();
         m_note = sources.isEmpty() ? QStringLiteral("没有浏览器会话插件: 在「插件」页启用「浏览器会话 (Firefox)」")
                : m_tabs.isEmpty()  ? QStringLiteral("没找到 Firefox 打开的网页 (火狐没在运行, 或配置目录不对: 插件设置里可指定)")
                                    : QString();
         rebuildItems();
+        touchTabs();
+        touchItems();
         emit tabsLoaded();
         emit changed();
     });
+}
+
+void BrowserModel::touchTabs()
+{
+    m_tabsList.reset();
+    emit tabsChanged();
+}
+
+void BrowserModel::touchItems()
+{
+    m_itemsList.reset();
+    m_tabsList.reset();   // a tab's count is its items
+    emit itemsChanged();
+    emit tabsChanged();
+}
+
+bool BrowserModel::fileExists(const QString &path, qint64 size)
+{
+    if (!m_existsAge.isValid() || m_existsAge.hasExpired(3000)) {
+        m_exists.clear();
+        m_existsAge.start();
+    }
+    const QString key = path + u'\n' + QString::number(size);
+    if (auto it = m_exists.constFind(key); it != m_exists.cend())
+        return *it;
+    const QFileInfo fi(path);
+    const bool yes = fi.isFile() && fi.size() == size;
+    m_exists.insert(key, yes);
+    return yes;
 }
 
 BrowserModel::Tab *BrowserModel::findTab(const QString &url)
@@ -187,6 +225,7 @@ void BrowserModel::discover(const QVariantList &tabUrls)
         m_queue.append(u);
     }
     pump();
+    touchTabs();
     emit changed();
 }
 
@@ -215,9 +254,23 @@ void BrowserModel::onScan(const QString &tab, const PageScan &scan)
         t->error = !scan.siteError.isEmpty() ? scan.siteError : scan.items.isEmpty() ? scan.error : QString();
         t->state = t->error.isEmpty() ? QStringLiteral("done") : QStringLiteral("error");
     }
-    rebuildItems();
     pump();
+    m_itemsDirty = true;
+    if (!busy())
+        flushItems();   // the last page: show it now
+    else if (!m_flush->isActive())
+        m_flush->start();
     emit pageDone(tab);
+}
+
+void BrowserModel::flushItems()
+{
+    m_flush->stop();
+    if (!m_itemsDirty)
+        return;
+    m_itemsDirty = false;
+    rebuildItems();
+    touchItems();
     emit changed();
 }
 
@@ -244,7 +297,7 @@ void BrowserModel::rebuildItems()
     updateStatus();
 }
 
-void BrowserModel::updateStatus()
+bool BrowserModel::updateStatus()
 {
     // what the task list already has: by url, and per page task the files it holds
     QHash<QString, bool> byUrl;               // url -> finished
@@ -261,6 +314,7 @@ void BrowserModel::updateStatus()
     }
     const QDir dir(m_settings->value(QStringLiteral("download/dir")).toString());
     QSet<QString> seen;
+    bool moved = false;
     for (Item &i : m_items) {
         const Downloadable &d = i.d;
         QString status = QStringLiteral("new");
@@ -287,8 +341,7 @@ void BrowserModel::updateStatus()
             for (const QString &name : {d.fileName, d.title}) {
                 if (name.isEmpty())
                     continue;
-                const QFileInfo fi(dir.filePath(name));
-                if (fi.isFile() && fi.size() == d.size) {
+                if (fileExists(dir.filePath(name), d.size)) {
                     status = QStringLiteral("exists");
                     break;
                 }
@@ -297,12 +350,16 @@ void BrowserModel::updateStatus()
         if (status == QLatin1String("new") && seen.contains(key))
             status = QStringLiteral("dup");
         seen.insert(key);
+        moved = moved || i.status != status;
         i.status = status;
     }
+    return moved;
 }
 
 QVariantList BrowserModel::tabs() const
 {
+    if (m_tabsList)
+        return *m_tabsList;
     QHash<QString, int> counts;
     for (const Item &i : m_items)
         ++counts[i.tab];
@@ -319,11 +376,14 @@ QVariantList BrowserModel::tabs() const
                                {QStringLiteral("sentCookie"), t.scan ? t.scan->sentCookie : false},
                                {QStringLiteral("count"), counts.value(t.page.url)}});
     }
+    m_tabsList = out;
     return out;
 }
 
 QVariantList BrowserModel::items() const
 {
+    if (m_itemsList)
+        return *m_itemsList;
     QVariantList out;
     out.reserve(m_items.size());
     for (const Item &i : m_items) {
@@ -341,6 +401,7 @@ QVariantList BrowserModel::items() const
                                {QStringLiteral("status"), i.status},
                                {QStringLiteral("statusText"), statusText(i.status)}});
     }
+    m_itemsList = out;
     return out;
 }
 
@@ -351,10 +412,12 @@ int BrowserModel::checkedCount() const
 
 void BrowserModel::setChecked(const QString &key, bool on)
 {
+    flushItems();
     for (Item &i : m_items) {
         if (i.key == key && i.checked != on) {
             i.checked = on;
-            emit changed();
+            m_itemsList.reset();
+            emit itemsChanged();
             return;
         }
     }
@@ -362,16 +425,19 @@ void BrowserModel::setChecked(const QString &key, bool on)
 
 void BrowserModel::checkAll(const QString &tab, bool on)
 {
+    flushItems();
     for (Item &i : m_items) {
         if (!tab.isEmpty() && i.tab != tab)
             continue;
         i.checked = on && i.status == QLatin1String("new");
     }
-    emit changed();
+    m_itemsList.reset();
+    emit itemsChanged();
 }
 
 int BrowserModel::downloadChecked(const QString &dirIn)
 {
+    flushItems();
     const QString dir = dirIn.isEmpty() ? m_settings->value(QStringLiteral("download/dir")).toString() : dirIn;
     const QVariant connections = m_settings->value(QStringLiteral("download/connections"));
     const auto specFor = [&](const QString &source) {
@@ -416,6 +482,7 @@ int BrowserModel::downloadChecked(const QString &dirIn)
             ++count;
     }
     updateStatus();
+    touchItems();
     emit added(count);
     emit changed();
     return count;
