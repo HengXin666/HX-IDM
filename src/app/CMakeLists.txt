@@ -32,7 +32,8 @@ qt_add_library(hxidm_wiring STATIC wiring.h wiring.cpp wiringparts.h wiringparts
 target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http hxidm_bt hxidm_media
     hxidm_plugin hxidm_hooks hxidm_rss hxidm_api hxidm_island)
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
-add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_quark hxidm_browser_session hxidm_js_plugins)
+add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_quark hxidm_uc hxidm_baidu hxidm_unpack hxidm_browser_session
+    hxidm_js_plugins)
 
 # NativeBridge: `hxidm --native-messaging` hands browser downloads to the running app (SingleInstance, then REST).
 qt_add_library(hxidm_nativebridge STATIC NativeBridge.h NativeBridge.cpp)
