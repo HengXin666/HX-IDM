@@ -1,4 +1,5 @@
 find_package(CURL REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS SSL)   # curlxx hands libcurl's OpenSSL one shared CA store (#30)
 
 qt_add_library(hxidm_http STATIC
     http.h HttpEngine.cpp
@@ -11,7 +12,7 @@ qt_add_library(hxidm_http STATIC
     ResumeState.h ResumeState.cpp
     HttpParse.h HttpParse.cpp)
 target_include_directories(hxidm_http PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(hxidm_http PUBLIC hxidm::contract PRIVATE CURL::libcurl)
+target_link_libraries(hxidm_http PUBLIC hxidm::contract PRIVATE CURL::libcurl OpenSSL::SSL)
 
 # curlxx::Result is std::expected under C++23. Every translation unit that includes curlxx.h must agree on that,
 # so the standard is set here and on the tests that include it (HXIDM_CURLXX_CXX_STANDARD), not made PUBLIC:
