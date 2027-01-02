@@ -157,6 +157,7 @@ private slots:
     void deleteAfterSuccess();
     void erabuCliArgsAndErrors();
     void hookWaitsForGroupAndVolumes();
+    void pageTaskJoinsItsGroupWhenItStarts();
     void downloadThenUnpack();
     void pluginLoadsAndForwardsNotes();
 
@@ -388,6 +389,35 @@ void TstUnpack::erabuCliArgsAndErrors()
     QVERIFY(run.notes.last().contains(QStringLiteral("没找到 HX-Erabu")));
     QVERIFY(!QFileInfo::exists(path("dl/e (2)")));
     QVERIFY(leftovers(path("dl")).isEmpty());
+}
+
+// A page task learns its group (the article title) only from its resolve, after Added; a share handed off from
+// that page is added with the group. The page task joins when it starts, so the share alone does not unpack early.
+void TstUnpack::pageTaskJoinsItsGroupWhenItStarts()
+{
+    writeFile(path("src/k.bin"), noise(150000, 12));
+    QVERIFY(sevenZ(path("src"), {"a", "-t7z", "-mx0", "-v100k", path("dl/k.7z"), "k.bin"}));
+    UnpackHook hook;
+    hook.setSettings(Settings::fromJson(QJsonObject{{"erabuPath", g_erabu}}));
+    QStringList notes;
+    connect(&hook, &UnpackHook::taskNote, this, [&](quint64, const QString &l) { notes << l; });
+    QSignalSpy idle(&hook, &UnpackHook::idle);
+
+    TaskSnapshot page = completed(1, path("dl"), {"k.7z.001"}, "文章");
+    TaskSnapshot pageAdded = page;
+    pageAdded.spec.options.remove(QStringLiteral("group.name"));
+    const TaskSnapshot share = completed(2, path("dl"), {"k.7z.002"}, "文章");
+    hook.onEvent({TaskEvent::Kind::Added, pageAdded});
+    hook.onEvent({TaskEvent::Kind::Added, share});
+    hook.onEvent({TaskEvent::Kind::Started, page});
+    hook.onEvent({TaskEvent::Kind::Started, page});   // resumed: still one member
+    hook.onEvent({TaskEvent::Kind::Completed, share});
+    QCOMPARE(notes, QStringList{QStringLiteral("等待同组 1 个任务下载完再解压")});
+    QVERIFY(!hook.busy());
+    hook.onEvent({TaskEvent::Kind::Completed, page});
+    QTRY_VERIFY_WITH_TIMEOUT(idle.count() > 0 && !hook.busy(), 30000);
+    QVERIFY2(notes.last().startsWith(QStringLiteral("已解压")), qPrintable(notes.join('\n')));
+    QCOMPARE(readFile(path("dl/文章/k.bin")), noise(150000, 12));
 }
 
 void TstUnpack::hookWaitsForGroupAndVolumes()

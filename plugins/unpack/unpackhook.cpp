@@ -63,6 +63,14 @@ void UnpackHook::onEvent(const TaskEvent &event)
         if (!group.isEmpty())
             m_groups[group].pending.insert(id);
         return;
+    case TaskEvent::Kind::Started:
+        // a page task learns its group only from its resolve, after Added: it joins the group when it starts
+        if (!group.isEmpty()) {
+            Group &g = m_groups[group];
+            if (!g.ids.contains(id))
+                g.pending.insert(id);
+        }
+        return;
     case TaskEvent::Kind::Removed:
         if (auto it = m_groups.find(group); it != m_groups.end()) {
             it->pending.remove(id);
