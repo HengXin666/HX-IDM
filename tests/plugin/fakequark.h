@@ -1,6 +1,10 @@
-// A fake Quark drive for the quark plugin tests: the /1/clouddrive JSON API the flow calls (token, detail, file
-// sort / mkdir / info / download / delete, sharepage/save + /task) and range downloads of the saved files at
-// /dl/<fid> (HEAD answers 403 like the real OSS links). One login cookie; shares with or without a passcode.
+// A fake Quark-family drive for the quark / uc plugin tests: the /1/clouddrive JSON API the flow calls (token,
+// detail of any share folder, file sort / mkdir / info / download / delete, sharepage/save + /task, and the no-save
+// /file/download {fids, fids_token, pwd_id, stoken}) and range downloads at /dl/<fid> (saved files) and
+// /dl/share/<pwd_id>/<share fid> (direct links); HEAD answers 403 like the real OSS links. One login cookie; a guest
+// session (__pugs, set by the server) when guestAllowed; shares with or without a passcode. Every API call must
+// carry the profile's pr and Referer, every download its UA mark and Referer (useUc() switches to UC's).
+// Share fids are paths: s0 = first top item, s0-2 = its third child.
 #pragma once
 
 #include <QJsonArray>
@@ -10,6 +14,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrlQuery>
+#include <utility>
 
 struct FakeNode {
     QString name;
@@ -28,6 +33,7 @@ struct FakeShare {
 class FakeQuark : public QTcpServer {
 public:
     static constexpr auto kCookie = "kps=good; sign=x";
+    static constexpr auto kGuest = "__pugs=guest-sess";
 
     FakeQuark()
     {
@@ -41,6 +47,19 @@ public:
     QString base() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
 
     QMap<QString, FakeShare> shares;
+    QString pr = QStringLiteral("ucpro");
+    QByteArray uaMark = "quark-cloud-drive";
+    QByteArray referer = "https://pan.quark.cn/";
+    void useUc()
+    {
+        pr = QStringLiteral("UCBrowser");
+        uaMark = "uc-cloud-drive";
+        referer = "https://drive.uc.cn/";
+    }
+    bool guestAllowed = false;      // no cookie: token / detail / direct links as a guest
+    qint64 guestLimit = 1 << 20;    // a guest's direct link above this size: 23018
+    qint64 directLimit = -1;        // anyone's direct link above this size: 23018 (-1 = none)
+    int directCalls = 0;            // direct links handed out
     bool asyncSave = true;
     bool capacityFull = false;
     QStringList failDownloads;      // file names whose /dl answers 500
@@ -110,18 +129,19 @@ private:
         }
         return r;
     }
-    static void send(QTcpSocket *s, int status, const QByteArray &body, const QByteArray &type = "application/json",
-                     const QByteArray &extra = {})
+    void send(QTcpSocket *s, int status, const QByteArray &body, const QByteArray &type = "application/json",
+              QByteArray extra = {})
     {
+        extra += std::exchange(m_setCookie, {});
         s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: " + type + "\r\nContent-Length: "
                  + QByteArray::number(body.size()) + "\r\n" + extra + "Connection: close\r\n\r\n" + body);
         s->disconnectFromHost();
     }
-    static void ok(QTcpSocket *s, const QJsonValue &data)
+    void ok(QTcpSocket *s, const QJsonValue &data)
     {
         send(s, 200, QJsonDocument(QJsonObject{{"status", 200}, {"code", 0}, {"message", "ok"}, {"data", data}}).toJson());
     }
-    static void err(QTcpSocket *s, int http, int status, int code, const QString &msg)
+    void err(QTcpSocket *s, int http, int status, int code, const QString &msg)
     {
         send(s, http, QJsonDocument(QJsonObject{{"status", status}, {"code", code}, {"message", msg}}).toJson());
     }
@@ -140,13 +160,22 @@ private:
 
     void respond(QTcpSocket *s, const Request &r)
     {
+        if (r.path.startsWith("/dl/share/"))
+            return shareDownload(s, r);
         if (r.path.startsWith("/dl/"))
             return download(s, r);
-        if (r.headers.value("cookie") != kCookie)
-            return err(s, 401, 401, 31001, "require login [guest]");
+        if (r.query.queryItemValue("pr") != pr || r.headers.value("referer") != referer)
+            return err(s, 400, 400, 10001, "bad client");
         const QJsonObject body = QJsonDocument::fromJson(r.body).object();
         const QString pwdId = r.query.queryItemValue("pwd_id").isEmpty() ? body.value("pwd_id").toString()
                                                                        : r.query.queryItemValue("pwd_id");
+        const QByteArray cookie = r.headers.value("cookie");
+        const bool guest = cookie != kCookie;
+        const bool shareCall = r.path.startsWith("/share/sharepage/token") || r.path.startsWith("/share/sharepage/detail")
+            || (r.path == "/file/download" && body.contains("fids_token"));
+        if (guest && !(guestAllowed && shareCall && (cookie.isEmpty() || cookie == kGuest)))
+            return err(s, 401, 401, 31001, "require login [guest]");
+        m_setCookie = guest && cookie.isEmpty() ? QByteArray("Set-Cookie: ") + kGuest + "; Path=/; HttpOnly\r\n" : QByteArray();
         if (r.path == "/share/sharepage/token") {
             if (!shares.contains(pwdId) || shares[pwdId].gone)
                 return err(s, 404, 404, 41006, QStringLiteral("分享不存在"));
@@ -161,13 +190,36 @@ private:
         if (r.path == "/share/sharepage/detail") {
             if (r.query.queryItemValue("stoken") != "st-" + pwdId)
                 return err(s, 400, 400, 14001, "stoken invalid");
+            const QString pdir = r.query.queryItemValue("pdir_fid");
+            const QList<FakeNode> *nodes = &shares[pwdId].top;
+            if (pdir != QLatin1String("0")) {
+                const FakeNode *parent = shareNode(pwdId, pdir);
+                if (!parent || !parent->dir)
+                    return err(s, 404, 404, 41011, "dir not found");
+                nodes = &parent->children;
+            }
             QJsonArray list;
-            const auto &top = shares[pwdId].top;
-            for (int i = 0; i < top.size(); ++i)
-                list.append(QJsonObject{{"fid", QStringLiteral("s%1").arg(i)}, {"file_name", top[i].name},
-                                        {"dir", top[i].dir}, {"size", double(top[i].data.size())},
-                                        {"pdir_fid", "0"}, {"share_fid_token", QStringLiteral("tok%1").arg(i)}});
+            for (int i = 0; i < nodes->size(); ++i) {
+                const QString fid = pdir == QLatin1String("0") ? QStringLiteral("s%1").arg(i) : QStringLiteral("%1-%2").arg(pdir).arg(i);
+                list.append(QJsonObject{{"fid", fid}, {"file_name", nodes->at(i).name}, {"dir", nodes->at(i).dir},
+                                        {"size", double(nodes->at(i).data.size())}, {"pdir_fid", pdir},
+                                        {"share_fid_token", "tok-" + fid}});
+            }
             return ok(s, QJsonObject{{"list", list}, {"share", QJsonObject{{"title", shares[pwdId].title}}}});
+        }
+        if (r.path == "/file/download" && body.contains("fids_token")) {
+            const QString fid = body.value("fids").toArray().first().toString();
+            if (body.value("stoken").toString() != "st-" + pwdId
+                || body.value("fids_token").toArray().first().toString() != "tok-" + fid)
+                return err(s, 400, 400, 14001, "stoken invalid");
+            const FakeNode *n = shareNode(pwdId, fid);
+            if (!n || n->dir)
+                return err(s, 404, 404, 41011, "file not found");
+            const qint64 size = n->data.size();
+            if ((guest && size > guestLimit) || (directLimit >= 0 && size > directLimit))
+                return err(s, 400, 400, 23018, QStringLiteral("download file size limit [%1]").arg(fid));
+            ++directCalls;
+            return ok(s, QJsonArray{QJsonObject{{"fid", fid}, {"download_url", base() + "/dl/share/" + pwdId + "/" + fid + "?sig=d"}}});
         }
         if (r.path == "/file/sort") {
             QJsonArray list;
@@ -233,19 +285,61 @@ private:
         m_drive.remove(fid);
     }
 
+    const FakeNode *shareNode(const QString &pwdId, const QString &fid) const
+    {
+        if (!shares.contains(pwdId) || !fid.startsWith(u's'))
+            return nullptr;
+        const QList<FakeNode> *level = &shares.constFind(pwdId)->top;
+        const FakeNode *node = nullptr;
+        for (const QString &part : fid.mid(1).split(u'-')) {
+            bool okIdx = false;
+            const int i = part.toInt(&okIdx);
+            if (!okIdx || i < 0 || i >= level->size())
+                return nullptr;
+            node = &level->at(i);
+            level = &node->children;
+        }
+        return node;
+    }
+
+    bool clientOk(const Request &r, bool guestOk) const
+    {
+        const QByteArray cookie = r.headers.value("cookie");
+        return (cookie == kCookie || (guestOk && cookie == kGuest)) && r.headers.value("user-agent").contains(uaMark)
+            && r.headers.value("referer") == referer;
+    }
+
+    void shareDownload(QTcpSocket *s, const Request &r)
+    {
+        const QList<QByteArray> parts = r.path.mid(10).split('/');
+        if (r.method == "HEAD")
+            return send(s, 403, "SignatureDoesNotMatch", "text/plain");
+        if (!clientOk(r, true))
+            return send(s, 403, "forbidden", "text/plain");
+        const FakeNode *n = shareNode(QString::fromUtf8(parts.value(0)), QString::fromUtf8(parts.value(1)));
+        if (!n)
+            return send(s, 404, "gone", "text/plain");
+        if (failDownloads.contains(n->name))
+            return send(s, 500, "boom", "text/plain");
+        ranged(s, r, n->data);
+    }
+
     void download(QTcpSocket *s, const Request &r)
     {
         const QString fid = QString::fromLatin1(r.path.mid(4));
         if (r.method == "HEAD")
             return send(s, 403, "SignatureDoesNotMatch", "text/plain");
-        if (r.headers.value("cookie") != kCookie || !r.headers.value("user-agent").contains("quark-cloud-drive")
-            || r.headers.value("referer") != "https://pan.quark.cn/")
+        if (!clientOk(r, false))
             return send(s, 403, "forbidden", "text/plain");
         if (!m_drive.contains(fid))
             return send(s, 404, "gone", "text/plain");
         if (failDownloads.contains(m_drive[fid].name))
             return send(s, 500, "boom", "text/plain");
-        const QByteArray &data = m_drive[fid].data;
+        ranged(s, r, m_drive[fid].data);
+    }
+
+    void ranged(QTcpSocket *s, const Request &r, const QByteArray &data)
+    {
         const QByteArray range = r.headers.value("range");
         if (!range.startsWith("bytes="))
             return send(s, 200, data, "application/octet-stream", "Accept-Ranges: bytes\r\n");
@@ -263,5 +357,6 @@ private:
     QHash<QTcpSocket *, QByteArray> m_buffers;
     QHash<QString, QJsonObject> m_tasks;
     QHash<QString, int> m_taskPolls;
+    QByteArray m_setCookie;         // added to the next response (the guest session's first reply)
     int m_nextFid = 0;
 };

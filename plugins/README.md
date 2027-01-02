@@ -23,7 +23,7 @@
 | `unpack` | C++ hook | 下载完自动解压: 按内容认包 (伪装 mp4/txt, 分卷, 嵌套 3 层), 用 HX-Erabu 解到 `<文章名或包名>/`, 状态写进任务日志. 见 [docs/plugins/unpack.md](../docs/plugins/unpack.md) |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
 | `browser-session` | C++ cookie source | 本机 Firefox 正在用的配置: 打开的标签页给「浏览器」页, 登录 Cookie 给解析和下载 (只读副本, 可按站点关掉). 见 [docs/plugins/browser-session.md](../docs/plugins/browser-session.md) |
-| `quark` | C++ engine + hook | 夸克网盘分享: 转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
+| `quark` | C++ engine + hook (两个插件 `hx.quark`, `hx.uc`) | 夸克网盘 / UC网盘分享: 先不转存直接取直链, 被拒时转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
 
 ## 脚本插件
 

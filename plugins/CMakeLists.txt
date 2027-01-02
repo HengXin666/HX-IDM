@@ -30,7 +30,8 @@ target_link_libraries(hxidm_unpack PRIVATE hxidm_unpack_core)
 set_target_properties(hxidm_unpack PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
 target_sources(hxidm_unpack PRIVATE unpack/unpack.json)
 
-# Quark share engine (plugins/quark): the flow lives in a static lib the tests link directly; the module wraps it.
+# Quark-family share engine (plugins/quark): the flow lives in a static lib the tests link directly; two modules wrap
+# it, hx.quark (夸克网盘) and hx.uc (UC网盘), one provider profile each.
 qt_add_library(hxidm_quark_core STATIC
     quark/quarkcommon.h quark/quarkcommon.cpp
     quark/credentials.h quark/credentials.cpp
@@ -38,7 +39,8 @@ qt_add_library(hxidm_quark_core STATIC
     quark/ledger.h quark/ledger.cpp
     quark/quarkjob.h quark/quarkjob.cpp
     quark/unpack.h quark/unpack.cpp
-    quark/quarkengine.h quark/quarkengine.cpp)
+    quark/quarkengine.h quark/quarkengine.cpp
+    quark/familyplugin.h quark/familyplugin.cpp)
 target_include_directories(hxidm_quark_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/quark)
 # Contract headers and their moc only; never the host's module libs.
 target_link_libraries(hxidm_quark_core PUBLIC hxidm::contract hxidm_unpack_core Qt6::Network Qt6::Sql)
@@ -47,7 +49,7 @@ set_target_properties(hxidm_quark_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The module carries its own copy of the contract moc (Job signals), so that lib must be PIC too.
 set_target_properties(hxidm_contract_moc PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-qt_add_plugin(hxidm_quark CLASS_NAME QuarkPlugin quark/quarkplugin.h quark/quarkplugin.cpp)
+qt_add_plugin(hxidm_quark CLASS_NAME QuarkPlugin quark/quarkplugin.h)
 target_link_libraries(hxidm_quark PRIVATE hxidm_quark_core)
 set_target_properties(hxidm_quark PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
 target_sources(hxidm_quark PRIVATE quark/quark.json)
@@ -56,6 +58,12 @@ add_custom_command(OUTPUT ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/quark/quark-unpack.py)
 add_custom_target(hxidm_quark_unpack ALL DEPENDS ${HXIDM_PLUGIN_OUTPUT_DIR}/quark/quark-unpack.py)
 add_dependencies(hxidm_quark hxidm_quark_unpack)
+
+qt_add_plugin(hxidm_uc CLASS_NAME UcPlugin quark/ucplugin.h)
+target_link_libraries(hxidm_uc PRIVATE hxidm_quark_core)
+set_target_properties(hxidm_uc PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
+target_sources(hxidm_uc PRIVATE quark/uc.json)
+add_dependencies(hxidm_uc hxidm_quark_unpack)
 
 set(HXIDM_JS_PLUGINS generic-media-sniffer mikuclub mirror-list netdisk-template qq-flash-transfer)
 set(_copied)

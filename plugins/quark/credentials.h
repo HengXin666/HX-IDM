@@ -1,7 +1,7 @@
-// Quark login: the cookie and User-Agent every API call and direct-link download carries.
-// Firefox source: copy cookies.sqlite (+ -wal/-shm) of the profile to a temp dir and read *.quark.cn rows there, so
-// Firefox's own files are never opened for writing. Fallbacks: quark-dl config.env (QUARK_COOKIE / QUARK_UA), then
-// the manual cookie in the plugin settings. Values are never logged.
+// Login of a Quark-family drive: the cookie and User-Agent every API call and direct-link download carries.
+// Firefox source: copy cookies.sqlite (+ -wal/-shm) of the profile to a temp dir and read the rows of the profile's
+// cookie domain there (quark.cn / uc.cn), so Firefox's own files are never opened for writing. Fallbacks: config.env
+// (<PREFIX>_COOKIE / <PREFIX>_UA), then the manual cookie in the plugin settings. Values are never logged.
 #pragma once
 
 #include "quarkcommon.h"
@@ -22,6 +22,8 @@ Credentials loadCredentials(const Settings &s);
 // Exposed for tests.
 QHash<QString, QString> parseConfigEnv(const QString &path);
 QString firefoxProfileDir(const QString &configured);   // "" when none
-QString firefoxQuarkCookie(const QString &profileDir);
+// Cookie header of every unexpired row whose host is `domain` or under it; on a name clash `preferredHost` wins,
+// then the bare domain, then any other subdomain.
+QString firefoxCookie(const QString &profileDir, const QString &domain, const QString &preferredHost);
 
 } // namespace hxidm::quark
