@@ -38,7 +38,34 @@ public:
     virtual QList<Accelerator *> acceleratorsFor(const TaskSpec &spec) const = 0;
     virtual QList<Hook *> hooks() const = 0;
     virtual QList<Engine *> engines() const = 0;
+    virtual void addCookieSource(CookieSource *c) = 0;
+    virtual QList<CookieSource *> cookieSources() const = 0;   // by CookieSource::priority(), ties in add order
 };
+
+// The Cookie header the registry's cookie sources give for url (first non-empty, by priority); empty = none.
+inline QString cookieHeaderFor(const Registry &registry, const QUrl &url)
+{
+    if (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))
+        return {};
+    for (CookieSource *c : registry.cookieSources()) {
+        QString v = c->cookieHeaderFor(url);
+        if (!v.isEmpty())
+            return v;
+    }
+    return {};
+}
+
+// headers plus the registry's Cookie for url, unless they already carry one (any letter case).
+inline QHash<QString, QString> withCookieFor(const Registry &registry, const QUrl &url, QHash<QString, QString> headers)
+{
+    for (auto it = headers.cbegin(); it != headers.cend(); ++it) {
+        if (it.key().compare(QLatin1String("cookie"), Qt::CaseInsensitive) == 0)
+            return headers;
+    }
+    if (QString c = cookieHeaderFor(registry, url); !c.isEmpty())
+        headers.insert(QStringLiteral("Cookie"), c);
+    return headers;
+}
 
 struct QueueConfig {
     QString name;

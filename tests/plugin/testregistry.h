@@ -38,10 +38,13 @@ public:
     }
     QList<hxidm::Hook *> hooks() const override { return m_hooks; }
     QList<hxidm::Engine *> engines() const override { return m_engines; }
+    void addCookieSource(hxidm::CookieSource *c) override { m_cookies << c; }
+    QList<hxidm::CookieSource *> cookieSources() const override { return m_cookies; }
 
 private:
     QList<hxidm::Engine *> m_engines;
     QList<hxidm::Resolver *> m_resolvers;
     QList<hxidm::Accelerator *> m_accelerators;
     QList<hxidm::Hook *> m_hooks;
+    QList<hxidm::CookieSource *> m_cookies;
 };

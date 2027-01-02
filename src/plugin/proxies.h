@@ -85,6 +85,23 @@ private:
     QString m_id;
 };
 
+// A switched-off plugin answers no cookie and no pages.
+class CookieSourceProxy final : public CookieSource, public ProxyTarget<CookieSource> {
+public:
+    CookieSourceProxy(QString id, QString name, int priority)
+        : m_id(std::move(id)), m_name(std::move(name)), m_priority(priority) {}
+    QString id() const override { return m_id; }
+    QString name() const override { return m_name; }
+    int priority() const override { return m_priority; }
+    void setPriority(int p) { m_priority = p; }
+    QString cookieHeaderFor(const QUrl &url) const override;
+    QList<BrowserPage> openPages() const override;
+
+private:
+    QString m_id, m_name;
+    std::atomic<int> m_priority;
+};
+
 class EngineProxy final : public Engine, public ProxyTarget<Engine> {
 public:
     EngineProxy(QString id, QStringList schemes) : m_id(std::move(id)), m_schemes(std::move(schemes)) {}

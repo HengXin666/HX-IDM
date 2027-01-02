@@ -225,6 +225,11 @@ void PluginHost::attach(Entry &e)
     attachAll(m_engines, id, p.engines(), e.gate,
               [](Engine *g) { return std::make_unique<EngineProxy>(g->id(), g->schemes()); },
               [this](Engine *g) { m_registry.addEngine(g); });
+    attachAll(m_cookieSources, id, p.cookieSources(), e.gate,
+              [](CookieSource *c) { return std::make_unique<CookieSourceProxy>(c->id(), c->name(), c->priority()); },
+              [this](CookieSource *c) { m_registry.addCookieSource(c); });
+    for (CookieSource *c : p.cookieSources())
+        m_cookieSources[id + QLatin1Char('/') + c->id()]->setPriority(c->priority());
     for (Resolver *r : p.resolvers())   // a reload may change the manifest's priority
         m_resolvers[id + QLatin1Char('/') + r->id()]->setPriority(r->priority());
     for (Accelerator *a : p.accelerators())
@@ -238,6 +243,7 @@ void PluginHost::detach(Entry &e)
     detachAll(m_accelerators, id);
     detachAll(m_hooks, id);
     detachAll(m_engines, id);
+    detachAll(m_cookieSources, id);
 }
 
 QJsonObject PluginHost::effectiveSettings(const Entry &e) const

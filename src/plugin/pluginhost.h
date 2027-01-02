@@ -42,6 +42,7 @@ class UpstreamProber;
 class AcceleratorProxy;
 class HookProxy;
 class EngineProxy;
+class CookieSourceProxy;
 
 class PluginHost : public QObject {
     Q_OBJECT
@@ -99,6 +100,7 @@ private:
     std::map<QString, std::unique_ptr<AcceleratorProxy>> m_accelerators;
     std::map<QString, std::unique_ptr<HookProxy>> m_hooks;
     std::map<QString, std::unique_ptr<EngineProxy>> m_engines;
+    std::map<QString, std::unique_ptr<CookieSourceProxy>> m_cookieSources;
     UpstreamProber *m_prober;
 };
 

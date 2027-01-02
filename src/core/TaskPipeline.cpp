@@ -58,7 +58,9 @@ void TaskManagerImpl::runResolvers(TaskId id, quint64 generation, QList<Resolver
     }
     Resolver *r = resolvers[index];
     const auto &spec = t->snap().spec;
-    r->resolve(QUrl(spec.source), spec.headers)
+    // the user's browser login for the page (CookieSource), unless the caller sent a Cookie; not persisted
+    const QUrl source(spec.source);
+    r->resolve(source, withCookieFor(m_registry, source, spec.headers))
         .then(this, [=, this](const ResolveResult &res) {
             Task *t = find(id);
             if (!t || t->generation != generation)
@@ -202,6 +204,7 @@ void TaskManagerImpl::startJob(Task &t)
         JobContext ctx{s.id, s.spec, t.plans.isEmpty() ? t.rec.resume : QByteArray(), &m_bandwidth,
                        QDir(s.spec.saveDir).filePath(QStringLiteral(".hxidm/%1").arg(s.id.value))};
         auto *job = new MultiJob(ctx, [this](const TaskSpec &spec) { return m_registry.engineFor(spec); }, t.plans);
+        job->setSpecFilter([this](TaskSpec spec) { return withBrowserCookie(std::move(spec)); });
         for (const auto &f : s.files)   // choices made while no job ran
             job->setFileWanted(f.index, f.wanted);
         t.items.clear();
@@ -218,7 +221,7 @@ void TaskManagerImpl::startJob(Task &t)
             failTask(t, {TaskError::Kind::Protocol, QStringLiteral("no engine for %1").arg(s.spec.source), false});
             return;
         }
-        JobContext ctx{s.id, s.spec, t.rec.resume, &m_bandwidth,
+        JobContext ctx{s.id, withBrowserCookie(s.spec), t.rec.resume, &m_bandwidth,
                        QDir(s.spec.saveDir).filePath(QStringLiteral(".hxidm/%1").arg(s.id.value)), &m_registry};
         std::unique_ptr<Job> job = engine->createJob(ctx);
         if (!job) {
@@ -233,6 +236,12 @@ void TaskManagerImpl::startJob(Task &t)
         return;
     publish(TaskEvent::Kind::Started, t);
     t.job->start();   // may emit synchronously; t must not be used after this
+}
+
+TaskSpec TaskManagerImpl::withBrowserCookie(TaskSpec spec) const
+{
+    spec.headers = withCookieFor(m_registry, QUrl(spec.source), std::move(spec.headers));
+    return spec;
 }
 
 void TaskManagerImpl::connectJob(TaskId id, Job *job)

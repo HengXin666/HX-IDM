@@ -117,6 +117,7 @@ private:
     void applyItem(Task &t, const ResolvedItem &item);
     void startJob(Task &t);
     void connectJob(TaskId id, Job *job);
+    TaskSpec withBrowserCookie(TaskSpec spec) const;   // + the CookieSources' Cookie when spec has none
     void failTask(Task &t, TaskError error);
     void dropJob(Task &t);
     void onJobState(TaskId id, TaskState s);

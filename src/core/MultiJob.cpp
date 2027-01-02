@@ -358,7 +358,7 @@ void MultiJob::pumpOnce()
             markFailed(i, {TaskError::Kind::Protocol, QStringLiteral("no engine for %1").arg(p.spec.source), false});
             continue;
         }
-        TaskSpec spec = p.spec;
+        TaskSpec spec = m_specFilter ? m_specFilter(p.spec) : p.spec;
         if (m_maxConnections > 0)
             spec.options.insert(QStringLiteral("maxConnections"), share);
         JobContext ctx{m_ctx.id, spec, p.resume, m_ctx.bandwidth, QDir(m_ctx.tempDir).filePath(QString::number(i))};

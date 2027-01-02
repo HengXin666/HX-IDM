@@ -36,6 +36,8 @@ public:
     static constexpr auto kReportLag = std::chrono::milliseconds(400);   // a job's progress() is up to ~300 ms old
 
     static bool isState(const QByteArray &blob);
+    // Applied to each file's spec as its job is created, not kept (core adds the browser's Cookie here).
+    void setSpecFilter(std::function<TaskSpec(TaskSpec)> filter) { m_specFilter = std::move(filter); }
     // plans: a fresh resolve (planItems, accelerated); otherwise ctx.resumeState must hold a saveState()
     MultiJob(const JobContext &ctx, EngineFor engineFor, const QList<ItemPlan> &plans = {});
     ~MultiJob() override;
@@ -92,6 +94,7 @@ private:
 
     JobContext m_ctx;
     EngineFor m_engineFor;
+    std::function<TaskSpec(TaskSpec)> m_specFilter;
     std::vector<Part> m_parts;
     int m_maxConnections = 0;
     int m_parallel = kParallel;

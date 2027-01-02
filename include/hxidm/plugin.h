@@ -106,6 +106,32 @@ struct UpstreamStatus {
     int latencyMs = -1;
 };
 
+// A page open in the user's browser, as a CookieSource that reads a browser session sees it.
+struct BrowserPage {
+    QString url;
+    QString title;
+    int window = 0;                       // 0-based window order in the session
+    int index = 0;                        // 0-based tab order in its window
+    bool active = false;                  // the selected tab of its window
+};
+
+// The user's own login state for a url, read from a browser on this machine (Firefox profile, ...). Core asks
+// the sources, highest priority first, for a `Cookie` header before Resolver::resolve and before a job starts,
+// whenever the headers have none; the first non-empty answer is used and is never persisted by core.
+// Thread-safe: may be called from any thread. Values never go to logs. Contract: ARCHITECTURE §4.2.
+class CookieSource {
+public:
+    virtual ~CookieSource() = default;
+    virtual QString id() const = 0;
+    virtual QString name() const = 0;
+    virtual int priority() const { return 0; }
+    // "a=1; b=2" for this url (domain / path / secure matched like a browser, expired dropped); empty = none,
+    // also when the user switched this site off in the plugin's settings.
+    virtual QString cookieHeaderFor(const QUrl &url) const = 0;
+    // The pages open in that browser now (window order, tab order); empty when the source has no session.
+    virtual QList<BrowserPage> openPages() const { return {}; }
+};
+
 struct PluginInfo {
     QString id;                           // reverse-dns-ish, unique: "hx.baidu-netdisk"
     QString name;
@@ -124,6 +150,7 @@ public:
     virtual QList<Accelerator *> accelerators() { return {}; }
     virtual QList<Hook *> hooks() { return {}; }
     virtual QList<Upstream> upstreams() const { return {}; }
+    virtual QList<CookieSource *> cookieSources() { return {}; }   // plugin keeps ownership
     // Custom health check; nullopt lets the host run Upstream::probe.
     virtual std::optional<QFuture<UpstreamStatus>> probeUpstream(const QString &upstreamId)
     {
@@ -135,5 +162,6 @@ public:
 } // namespace hxidm
 
 // 1.1: Plugin::upstreams / probeUpstream (vtable grew, so 1.0 libraries are skipped, not called).
-#define HxIdmPlugin_iid "org.hx.idm.Plugin/1.2"
+// 1.2: Resolver::priority. 1.3: Plugin::cookieSources / CookieSource (#32).
+#define HxIdmPlugin_iid "org.hx.idm.Plugin/1.3"
 Q_DECLARE_INTERFACE(hxidm::Plugin, HxIdmPlugin_iid)
