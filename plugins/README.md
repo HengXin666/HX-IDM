@@ -26,6 +26,7 @@
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
 | `browser-session` | C++ cookie source | 本机 Firefox 正在用的配置: 打开的标签页给「浏览器」页, 登录 Cookie 给解析和下载 (只读副本, 可按站点关掉). 见 [docs/plugins/browser-session.md](../docs/plugins/browser-session.md) |
 | `quark` | C++ engine + hook (两个插件 `hx.quark`, `hx.uc`) | 夸克网盘 / UC网盘分享: 先不转存直接取直链, 被拒时转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
+| `baidu` | C++ engine + hook (`hx.baidu`) | 百度网盘分享: 火狐登录 (BDUSS) 验证提取码, 列子目录; 先试不转存 (`sharedownload`), 被拒时转存到临时目录 → dlink (UA `pan.baidu.com`) → http 引擎分片下载 → 删临时目录; 任务操作 输入提取码 / 清理网盘残留. 见 [docs/plugins/baidu.md](../docs/plugins/baidu.md) |
 
 ## 脚本插件
 
