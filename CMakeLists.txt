@@ -48,7 +48,7 @@ if(HXIDM_BUILD_APP AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/CMakeLists.txt
         # The modern UI (HX-UI-Qt 0.25.0, feat/modern-ui #60) with the download components (SegmentMap, SpeedGraph,
         # TransferRow, FileTreeSelector, DropZone) and Sidebar.appIconRound on top (HengXin666/HX-UI-Qt#66).
         # TODO(pin): bump to the release tag before merge.
-        GIT_TAG        2434cba8d4db4f12cef3b706860e1c2b551f8f80
+        GIT_TAG        49b19bb3271cf2a7eb5cad252644639ceed93e33
         GIT_SHALLOW    FALSE)
     FetchContent_MakeAvailable(HxUiQt)
     add_subdirectory(src/app)
