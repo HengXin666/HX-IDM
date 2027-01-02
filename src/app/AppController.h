@@ -98,6 +98,7 @@ public:
     Q_INVOKABLE QString defaultExportPath() const;
     Q_INVOKABLE void setQueue(const QString &name, int maxActive, const QString &startCron, const QString &stopCron);
     Q_INVOKABLE QStringList taskLog(qulonglong id) const;
+    void addTaskNote(qulonglong id, const QString &line) { log(TaskId{id}, line); }   // a plugin's line (解压中 ...)
 
     // Site plugins (AppControllerActions.cpp). A share blob pasted or copied becomes its links; a preview line that
     // needs an extraction code says needsPasscode, and withPasscode puts the code on those lines before add().

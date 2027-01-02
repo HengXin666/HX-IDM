@@ -171,6 +171,8 @@ void PluginHost::instantiate(Entry &e)
         }
         e.record.info = e.instance->info();
         e.instance->configure(effectiveSettings(e));
+        if (root->metaObject()->indexOfSignal("taskNote(quint64,QString)") >= 0)
+            connect(root, SIGNAL(taskNote(quint64,QString)), this, SIGNAL(taskNote(quint64,QString)), Qt::UniqueConnection);
         return;
     }
     if (!e.manifest)

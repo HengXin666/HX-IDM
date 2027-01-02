@@ -74,6 +74,9 @@ public:
 signals:
     void pluginsChanged();
     void logMessage(const QString &pluginId, const QString &message);   // may be emitted from any thread
+    // A line for one task's log from a C++ plugin that declares the signal taskNote(quint64 taskId, QString line)
+    // (the unpack hook's 解压中 / 已解压 / 需要密码 ...); forwarded as it comes, on the plugin's thread.
+    void taskNote(quint64 taskId, const QString &line);
 
 private:
     struct Entry;

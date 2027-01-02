@@ -211,6 +211,7 @@ std::unique_ptr<AppRuntime> AppRuntime::create(const AppWiringOptions &opts, App
     connect(d.plugins.get(), &plugin::PluginHost::pluginsChanged, rt.get(), &AppRuntime::pluginsChanged);
     d.upstreams = std::make_unique<plugin::UpstreamMonitor>(*d.plugins);
     connect(d.upstreams.get(), &plugin::UpstreamMonitor::changed, rt.get(), &AppRuntime::upstreamsChanged);
+    connect(d.plugins.get(), &plugin::PluginHost::taskNote, rt.get(), &AppRuntime::taskNote, Qt::QueuedConnection);
     connect(d.plugins.get(), &plugin::PluginHost::logMessage, rt.get(),
             [](const QString &id, const QString &msg) { qCInfo(lcWiring).noquote() << id << msg; });
 
