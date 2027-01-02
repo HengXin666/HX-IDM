@@ -82,6 +82,84 @@ qint64 multiItemTotal(const QList<ResolvedItem> &items)
     return total;
 }
 
+namespace {
+const QString kPassword = QStringLiteral("unpack.password");
+const QString kShareCode = QStringLiteral("share.code");
+const QString kGroup = QStringLiteral("group.name");
+
+QStringList passwordLines(const QVariant &v)
+{
+    QStringList raw = v.typeId() == QMetaType::QStringList || v.typeId() == QMetaType::QVariantList
+                          ? v.toStringList()
+                          : v.toString().split(QLatin1Char('\n'));
+    QStringList out;
+    for (const QString &p : std::as_const(raw)) {
+        const QString t = p.trimmed();
+        if (!t.isEmpty() && !out.contains(t))
+            out << t;
+    }
+    return out;
+}
+
+void mergePasswords(TaskSpec &spec, const QVariant &more)
+{
+    QStringList all = passwordLines(spec.options.value(kPassword));
+    for (const QString &p : passwordLines(more))
+        if (!all.contains(p))
+            all << p;
+    if (!all.isEmpty())
+        spec.options.insert(kPassword, all.join(QLatin1Char('\n')));
+}
+} // namespace
+
+void liftItemMeta(TaskSpec &spec, const ResolvedItem &item)
+{
+    for (const QString &k : {kShareCode, kGroup}) {
+        const QString v = item.extra.value(k).toString().trimmed();
+        if (!v.isEmpty() && spec.options.value(k).toString().trimmed().isEmpty())
+            spec.options.insert(k, v);
+    }
+    mergePasswords(spec, item.extra.value(kPassword));
+}
+
+void liftGroupMeta(TaskSpec &spec, const QList<ResolvedItem> &items)
+{
+    QString group;
+    bool agree = true;
+    for (const ResolvedItem &item : items) {
+        mergePasswords(spec, item.extra.value(kPassword));
+        const QString g = item.extra.value(kGroup).toString().trimmed();
+        if (g.isEmpty())
+            continue;
+        if (!group.isEmpty() && g != group)
+            agree = false;
+        group = g;
+    }
+    if (agree && !group.isEmpty() && spec.options.value(kGroup).toString().trimmed().isEmpty())
+        spec.options.insert(kGroup, group);
+}
+
+TaskSpec handoffSpec(const TaskSpec &task, const ResolvedItem &item)
+{
+    TaskSpec s;
+    s.source = item.url;
+    s.saveDir = task.saveDir;
+    s.queue = task.queue;
+    s.headers = item.headers;   // never the page's own headers: its Cookie is for its host only
+    s.mirrors = item.mirrors;
+    s.options = task.options;
+    for (const char *k : {"wantedFiles", "autoSelectAll", "variant", "share.code"})
+        s.options.remove(QLatin1String(k));
+    s.options.insert(QStringLiteral("resolveHops"), resolveHops(task) + 1);
+    liftItemMeta(s, item);
+    return s;
+}
+
+int resolveHops(const TaskSpec &spec)
+{
+    return spec.options.value(QStringLiteral("resolveHops")).toInt();
+}
+
 TaskSpec itemSpec(const TaskSpec &task, const ResolvedItem &item)
 {
     TaskSpec s = task;
@@ -92,6 +170,7 @@ TaskSpec itemSpec(const TaskSpec &task, const ResolvedItem &item)
     for (auto it = item.headers.begin(); it != item.headers.end(); ++it)
         s.headers.insert(it.key(), it.value());
     s.options.remove(QStringLiteral("wantedFiles"));
+    liftItemMeta(s, item);
     placeItem(s, item);
     return s;
 }

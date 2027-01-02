@@ -5,7 +5,7 @@ function(hxidm_core_test name)
     set_tests_properties(core.${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endfunction()
 
-foreach(t tst_statemachine tst_store tst_schedule tst_bandwidth tst_parser tst_grouping tst_export tst_taskmanager tst_resolveditems tst_multitask tst_shutdown)
+foreach(t tst_statemachine tst_store tst_schedule tst_bandwidth tst_parser tst_grouping tst_export tst_taskmanager tst_resolveditems tst_multitask tst_shutdown tst_handoff)
     hxidm_core_test(${t})
 endforeach()
 

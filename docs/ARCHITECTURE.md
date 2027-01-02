@@ -76,6 +76,15 @@ from them exactly and still charges moved bytes to the buckets so http and bt sh
   the file name) → accelerators by priority → engine; several items: one task, engine `multi` (`MultiJob`), all
   items or `options.wantedFiles`, no prompt unless `autoSelect = false`. A resolver puts a folder in `title`
   (`share/a.mp4`) only for several items.
+- Item metadata (#32): `ResolvedItem.extra` keys `unpack.password` (`\n` separated), `share.code` and `group.name`
+  become top-level `TaskSpec.options` keys (the task's own value wins; passwords merge). One item: on the task. Several:
+  `group.name` when every item agrees, every password; each file's own spec gets its item's keys.
+- Hand-off (#32): an item that is a page or share of its own becomes a task of its own (same save dir, queue and
+  options, the item's url, headers and metadata, `options.resolveHops` + 1, at most 3) that resolves again: a
+  `magnet:` / `ed2k://` / `thunder://` link, a url another resolver (priority ≥ 0) takes, one its own resolver takes
+  with no accelerator for it (an article on a list page), or one a `plugin.*` share engine takes. The rest stay; the
+  task keeps their indices in `wantedFiles`. With nothing left, the task itself goes on as the first handed-off item.
+  Both add paths (new download, 浏览器 page's one task per page) go through this.
 - Per-plugin settings persisted in Store, rendered from `settingsSchema` on the settings page. Enable/disable at runtime.
 - Examples in `plugins/`: `example-resolver` (JS, generic page media sniffer), `example-accelerator` (JS, mirror list), `example-cpp` (C++ hook).
 - Site engines (netdisk shares that need several authed calls, side effects and cleanup) are C++ plugins providing an

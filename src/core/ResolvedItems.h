@@ -15,6 +15,19 @@ QStringList itemPathParts(const QString &title);
 QString multiItemName(const QList<ResolvedItem> &items);
 // Sum of item sizes, -1 when any is unknown.
 qint64 multiItemTotal(const QList<ResolvedItem> &items);
+// Resolver metadata a task keeps in its options (BRIEF #32): ResolvedItem.extra "unpack.password" (\n separated),
+// "share.code", "group.name" become top-level TaskSpec.options keys, read by hooks (unpack) and share engines.
+// Fills only what the spec does not set yet; passwords are merged (the spec's first).
+void liftItemMeta(TaskSpec &spec, const ResolvedItem &item);
+// The same for a task holding several items: group.name when every item that has one agrees, every password of
+// every item; share.code stays per item.
+void liftGroupMeta(TaskSpec &spec, const QList<ResolvedItem> &items);
+// A task of its own for an item that is a page or share to resolve again (see TaskManagerImpl::needsOwnTask):
+// the task's save dir, queue and options (no pick), the item's url, headers and metadata; hops counts re-resolves.
+TaskSpec handoffSpec(const TaskSpec &task, const ResolvedItem &item);
+// How many times a task's source was handed on to another resolve (options.resolveHops)
+int resolveHops(const TaskSpec &spec);
+constexpr int kMaxResolveHops = 3;
 // Spec of one item of a multi-item task: the item's url and headers on the task's settings
 TaskSpec itemSpec(const TaskSpec &task, const ResolvedItem &item);
 // 0..255 coverage per cell of [0, total) by the done part of each segment; empty when total is unknown

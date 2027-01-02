@@ -73,7 +73,43 @@ void TaskManagerImpl::runResolvers(TaskId id, quint64 generation, QList<Resolver
                 runResolvers(id, generation, resolvers, index + 1, error);
                 return;
             }
+            auto &snap = t->snap();
+            const auto preset = presetWanted(snap.spec);
+            // Items that are pages or shares of their own become tasks of their own, resolved again with the
+            // group name and passwords; the rest stay in this task. A restart keeps the rest only (wantedFiles).
+            QList<qsizetype> own, local;
+            for (qsizetype i = 0; i < res.items.size(); ++i) {
+                if (preset && !preset->contains(qint32(i)))
+                    continue;
+                (resolveHops(snap.spec) < kMaxResolveHops && needsOwnTask(r, snap.spec, res.items[i]) ? own : local)
+                    .append(i);
+            }
+            if (!own.isEmpty()) {
+                const TaskSpec before = snap.spec;
+                for (qsizetype k = local.isEmpty() ? 1 : 0; k < own.size(); ++k)
+                    add(handoffSpec(before, res.items[own[k]]));
+                t = find(id);   // add() may have grown the task table
+                if (!t || t->generation != generation)
+                    return;
+                if (local.isEmpty()) {   // nothing of its own: this task goes on as the first handed-off item
+                    const ResolvedItem &item = res.items[own.first()];
+                    TaskSpec next = handoffSpec(before, item);
+                    next.fileName = before.fileName;
+                    next.engine = before.engine;
+                    t->snap().spec = next;
+                    const QStringList parts = itemPathParts(item.title);
+                    t->snap().displayName = parts.isEmpty() ? item.url : parts.last();
+                    persist(*t);
+                    runResolvers(id, generation, m_registry.resolversFor(QUrl(next.source)), 0, {});
+                    return;
+                }
+                QVariantList keep;
+                for (qsizetype i : std::as_const(local))
+                    keep.append(qint32(i));
+                t->snap().spec.options.insert(QStringLiteral("wantedFiles"), keep);
+            }
             if (res.items.size() == 1) {
+                liftItemMeta(t->snap().spec, res.items.first());
                 applyItem(*t, res.items.first());
                 t->rec.stage = PipelineStage::Accelerate;
                 persist(*t);
@@ -81,16 +117,16 @@ void TaskManagerImpl::runResolvers(TaskId id, quint64 generation, QList<Resolver
                 return;
             }
             // Several files: one task downloads them all at once; files are dropped later from the files list
-            auto &snap = t->snap();
-            const auto preset = presetWanted(snap.spec);
+            const auto wanted = presetWanted(t->snap().spec);   // after a hand-off: the items kept here
             QList<FileEntry> files;
             QList<ResolvedItem> wantedItems;
             for (qsizetype i = 0; i < res.items.size(); ++i) {
-                const bool wanted = !preset || preset->contains(qint32(i));
-                files.append(FileEntry{qint32(i), res.items[i].title, res.items[i].size, 0, wanted, wanted ? 4 : 0});
-                if (wanted)
+                const bool keep = !wanted || wanted->contains(qint32(i));
+                files.append(FileEntry{qint32(i), res.items[i].title, res.items[i].size, 0, keep, keep ? 4 : 0});
+                if (keep)
                     wantedItems.append(res.items[i]);
             }
+            liftGroupMeta(snap.spec, wantedItems);
             t->items = res.items;
             snap.files = files;
             snap.displayName = multiItemName(res.items);
@@ -104,6 +140,29 @@ void TaskManagerImpl::runResolvers(TaskId id, quint64 generation, QList<Resolver
             }
             runItemAccelerators(id, generation, 0);
         });
+}
+
+bool TaskManagerImpl::needsOwnTask(const Resolver *from, const TaskSpec &task, const ResolvedItem &item) const
+{
+    const QUrl url(item.url);
+    if (url.isEmpty() || item.url == task.source)
+        return false;
+    const QString scheme = url.scheme().toLower();
+    for (const char *own : {"magnet", "ed2k", "thunder"})
+        if (scheme == QLatin1String(own))
+            return true;   // a link of its own kind on a page, not a file of it
+    for (const Resolver *r : m_registry.resolversFor(url)) {
+        if (r->priority() < 0)
+            continue;   // a catch-all sniffer takes any page
+        if (r != from)
+            return true;   // another site's or share's resolver takes it
+        // its own resolver again (an article on a list page), unless the item is a file it finishes itself at
+        // download start through its accelerator (a file of a 蓝奏云 folder)
+        if (m_registry.acceleratorsFor(itemSpec(task, item)).isEmpty())
+            return true;
+    }
+    const Engine *engine = m_registry.engineFor(itemSpec(task, item));
+    return engine && engine->id().startsWith(QLatin1String("plugin."));   // a share engine (夸克, 百度): its own flow
 }
 
 namespace {
