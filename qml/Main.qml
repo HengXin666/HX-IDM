@@ -13,7 +13,7 @@ AppWindow {
     height: 820
     minimumWidth: 960
     minimumHeight: 620
-    titleCrumbs: [qsTr("HX-IDM"), view === "tasks" ? filterTitle(filter) : ({ rss: qsTr("RSS 订阅"), plugins: qsTr("插件"),
+    titleCrumbs: [qsTr("HX-IDM"), view === "tasks" ? filterTitle(filter) : ({ browser: qsTr("浏览器"), rss: qsTr("RSS 订阅"), plugins: qsTr("插件"),
                                                                            settings: qsTr("设置") })[view]]
     titleSize: Theme.fontSmall
     commandPalette: palette
@@ -25,7 +25,7 @@ AppWindow {
     property Item tasksPage: null
     property Item settingsPage: null
 
-    // view: tasks | rss | plugins | settings; filter applies to the tasks view
+    // view: tasks | browser | rss | plugins | settings; filter applies to the tasks view
     property string view: "tasks"
     property string filter: "all"
     readonly property var counts: app.tasks.counts
@@ -138,6 +138,7 @@ AppWindow {
 
         // 工具 above 分类: on a short window the rarely used categories are what scrolls under the speed card
         SidebarSection { text: qsTr("工具") }
+        SidebarItem { text: qsTr("浏览器"); iconName: "globe"; selected: win.view === "browser"; onClicked: win.go("browser") }
         SidebarItem { text: qsTr("RSS 订阅"); iconName: "radar"; selected: win.view === "rss"; onClicked: win.go("rss") }
         SidebarItem { text: qsTr("插件"); iconName: "plug"; count: app.plugins.count
                       selected: win.view === "plugins"; onClicked: win.go("plugins") }
@@ -168,16 +169,16 @@ AppWindow {
         ]
     }
 
-    // the pages: keyed, made asynchronously off the click and kept alive (cacheSize covers all four, so the task
+    // the pages: keyed, made asynchronously off the click and kept alive (cacheSize covers all five, so the task
     // list, its selection and scroll survive a visit to 设置). A screenshot run makes them synchronously.
     PageHost {
         id: pages
         anchors.fill: parent
         current: win.view
-        order: ["tasks", "rss", "plugins", "settings"]
-        cacheSize: 4
+        order: ["tasks", "browser", "rss", "plugins", "settings"]
+        cacheSize: 5
         asynchronous: !win.shooting
-        pages: ({ tasks: tasksComp, rss: rssComp, plugins: pluginsComp, settings: settingsComp })
+        pages: ({ tasks: tasksComp, browser: browserComp, rss: rssComp, plugins: pluginsComp, settings: settingsComp })
     }
     Component {
         id: tasksComp
@@ -190,6 +191,7 @@ AppWindow {
             Component.onCompleted: win.tasksPage = tp
         }
     }
+    Component { id: browserComp; BrowserPage {} }
     Component { id: rssComp; RssPage { onNewRequested: win.newDownload("") } }
     Component {
         id: pluginsComp
@@ -214,6 +216,7 @@ AppWindow {
                          f("cat:archive", "file-archive"), f("cat:program", "package"), f("cat:torrent", "magnet")]
             app.queues.forEach(q => out.push({ group: qsTr("队列"), title: Fmt.queueTitle(q.name), icon: q.startCron ? "clock" : "list",
                                                keywords: "queue " + q.name, action: () => win.go("tasks", "queue:" + q.name) }))
+            out.push({ group: qsTr("页面"), title: qsTr("浏览器"), icon: "globe", keywords: "browser firefox tabs 浏览器 标签页", action: () => win.go("browser") })
             out.push({ group: qsTr("页面"), title: qsTr("RSS 订阅"), icon: "radar", keywords: "rss feed", action: () => win.go("rss") })
             out.push({ group: qsTr("页面"), title: qsTr("插件"), icon: "plug", keywords: "plugin", action: () => win.go("plugins") })
             out.push({ group: qsTr("页面"), title: qsTr("设置"), icon: "settings", keywords: "settings 设置", action: () => win.go("settings") })

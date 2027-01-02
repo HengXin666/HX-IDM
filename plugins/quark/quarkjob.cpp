@@ -78,6 +78,7 @@ void QuarkJob::run()
     case Step::Begin: begin(); break;
     case Step::Token: doToken(); break;
     case Step::Detail: doDetail(); break;
+    case Step::DirectList: doDirectList(); break;
     case Step::Folder: doFolder(); break;
     case Step::Save: doSave(0); break;
     case Step::Expand: doExpand(); break;
@@ -91,16 +92,20 @@ void QuarkJob::run()
 void QuarkJob::begin()
 {
     setStage(QStringLiteral("解析"));
-    const auto link = parseShareLink(QUrl(m_ctx.spec.source));
+    const Profile &profile = m_settings.profile;
+    const auto link = parseShareLink(QUrl(m_ctx.spec.source), profile);
     if (!link)
-        return fail({ErrorKind::Api, QStringLiteral("不是夸克分享链接: %1").arg(m_ctx.spec.source)});
+        return fail({ErrorKind::Api, QStringLiteral("不是%1分享链接: %2").arg(profile.name, m_ctx.spec.source)});
     m_pwdId = link->pwdId;
     if (m_ledger.passcode.isEmpty())
         m_ledger.passcode = link->passcode;
-    const Credentials creds = loadCredentials(m_settings);
-    if (!creds.valid())
-        return fail({ErrorKind::Login, QStringLiteral("未登录夸克: 没找到 Cookie (在 Firefox 登录 pan.quark.cn, 或在插件设置填 Cookie)")});
-    m_api = std::make_unique<Api>(m_settings.apiBase, creds);
+    const Credentials creds = loadCredentials(m_settings, m_ctx.spec.headers);
+    // Without a login only the direct path can work (as a guest, small files); saving always needs one.
+    const bool guestOk = m_settings.directLink && m_ledger.mode != Mode::Save;
+    if (!creds.valid() && !guestOk)
+        return fail({ErrorKind::Login, QStringLiteral("未登录%1: 没找到 Cookie (在 Firefox 登录 %2, 或在插件设置填 Cookie)")
+                                           .arg(profile.name, profile.loginHost)});
+    m_api = std::make_unique<Api>(m_settings.apiBase, creds, profile);
     for (auto &f : m_ledger.files)   // a retry tries the failed files again
         if (f.status == FileStatus::Failed)
             f.status = FileStatus::Pending;
@@ -141,16 +146,101 @@ void QuarkJob::doDetail()
             return;
         if (m_ledger.title.isEmpty())
             m_ledger.title = r.value.second.isEmpty() ? m_pwdId : r.value.second;
-        std::map<QString, QList<ShareItem>> byParent;
-        for (const auto &it : r.value.first)
-            byParent[it.pdirFid].append(it);
-        m_groups.clear();
-        for (auto &[pdir, items] : byParent)
-            m_groups.append(items);
+        m_top = r.value.first;
+        if (m_ledger.mode == Mode::Unset)   // a ledger from before the direct path with saved roots stays on saving
+            m_ledger.mode = m_settings.directLink && m_ledger.roots.isEmpty() ? Mode::Direct : Mode::Save;
         store();
-        emit metadataReady(m_ledger.title, -1);
-        go(Step::Folder);
+        emit metadataReady(m_ledger.title, m_ledger.files.isEmpty() ? -1 : m_ledger.totalSize());
+        if (m_ledger.mode == Mode::Save) {
+            planSave();
+            return go(Step::Folder);
+        }
+        if (!m_ledger.files.isEmpty())   // listed on an earlier run
+            return go(Step::NextFile);
+        go(Step::DirectList);
     });
+}
+
+void QuarkJob::planSave()
+{
+    std::map<QString, QList<ShareItem>> byParent;
+    for (const auto &it : std::as_const(m_top))
+        if (m_ledger.saveTops.isEmpty() || m_ledger.saveTops.contains(it.fid))
+            byParent[it.pdirFid].append(it);
+    m_groups.clear();
+    for (auto &[pdir, items] : byParent)
+        m_groups.append(items);
+}
+
+void QuarkJob::doDirectList()
+{
+    m_listed.clear();
+    m_shareWalk.clear();
+    for (const auto &it : std::as_const(m_top)) {
+        if (it.dir)
+            m_shareWalk.append({it.fid, it.fid, {safePart(it.name)}, 1});
+        else
+            m_listed.append({it.fid, it.fid, safePart(it.name), it.size, FileStatus::Pending, {}, it.token});
+    }
+    directWalk();
+}
+
+void QuarkJob::directWalk()
+{
+    if (m_shareWalk.isEmpty()) {
+        m_ledger.files = m_listed;
+        m_listed.clear();
+        store();
+        chooseFolder();
+        emit metadataReady(m_ledger.title, m_ledger.totalSize());
+        return go(m_ledger.files.isEmpty() ? Step::Cleanup : Step::NextFile);
+    }
+    const ShareWalk e = m_shareWalk.takeFirst();
+    if (e.depth > 16)
+        return fail({ErrorKind::Api, QStringLiteral("分享目录层级过深")});
+    m_busy = true;
+    m_api->detail(m_pwdId, m_stoken, [this, e](Result<std::pair<QList<ShareItem>, QString>> r) {
+        if (handled(r.error))
+            return;
+        for (const auto &it : std::as_const(r.value.first)) {
+            const QStringList parts = e.parts + QStringList{safePart(it.name)};
+            if (it.dir) {
+                m_shareWalk.append({it.fid, e.topFid, parts, e.depth + 1});
+                continue;
+            }
+            if (m_listed.size() >= m_settings.maxFiles)
+                return fail({ErrorKind::Api, QStringLiteral("分享里的文件超过 %1 个, 已停止 (插件设置可调)").arg(m_settings.maxFiles)});
+            m_listed.append({it.fid, e.topFid, parts.join(u'/'), it.size, FileStatus::Pending, {}, it.token});
+        }
+        if (m_paused) {   // resume lists again from the top
+            m_step = Step::DirectList;
+            return;
+        }
+        directWalk();
+    }, e.fid);
+}
+
+// The share would not hand out a direct link: keep what arrived, save the top-level items still missing files.
+void QuarkJob::fallBack(const Error &why)
+{
+    if (m_api->credentials().cookie.isEmpty())
+        return fail(why);   // a guest cannot save: the error already says to log in
+    QStringList done, tops;
+    for (const auto &f : std::as_const(m_ledger.files)) {
+        if (f.status == FileStatus::Done)
+            done << f.relPath;
+        else if (!tops.contains(f.rootFid))
+            tops << f.rootFid;
+    }
+    m_ledger.directDone += done;
+    m_ledger.saveTops = tops;
+    m_ledger.files.clear();
+    m_ledger.mode = Mode::Save;
+    m_current = -1;
+    m_childResume.clear();
+    store();
+    planSave();
+    go(Step::Folder);
 }
 
 void QuarkJob::doFolder()
@@ -217,7 +307,9 @@ void QuarkJob::doExpand()
                 root.name = r.value.name;
                 root.dir = r.value.dir;
                 if (!root.dir) {
-                    m_ledger.files.append({fid, fid, safePart(r.value.name), r.value.size, FileStatus::Pending, {}});
+                    const QString rel = safePart(r.value.name);
+                    m_ledger.files.append({fid, fid, rel, r.value.size,
+                                           m_ledger.directDone.contains(rel) ? FileStatus::Done : FileStatus::Pending, {}, {}});
                     root.expanded = true;
                     store();
                     return go(Step::Expand);
@@ -258,8 +350,9 @@ void QuarkJob::walk()
             }
             if (m_ledger.files.size() >= m_settings.maxFiles)
                 return fail({ErrorKind::Api, QStringLiteral("分享里的文件超过 %1 个, 已停止 (插件设置可调)").arg(m_settings.maxFiles)});
-            m_ledger.files.append({it.fid, e.rootFid, (e.parts + QStringList{safePart(it.name)}).join(u'/'), it.size,
-                                   FileStatus::Pending, {}});
+            const QString rel = (e.parts + QStringList{safePart(it.name)}).join(u'/');
+            m_ledger.files.append({it.fid, e.rootFid, rel, it.size,
+                                   m_ledger.directDone.contains(rel) ? FileStatus::Done : FileStatus::Pending, {}, {}});
         }
         walk();
     });
@@ -304,7 +397,21 @@ void QuarkJob::doLink()
     const int n = int(m_ledger.files.size());
     setStage(QStringLiteral("取直链 %1/%2").arg(m_current + 1).arg(n));
     m_busy = true;
-    m_api->link(m_ledger.files[m_current].fid, [this](Result<QString> r) {
+    const LedgerFile &file = m_ledger.files[m_current];
+    if (m_ledger.mode == Mode::Direct) {
+        const ShareItem item{file.fid, file.relPath.section(u'/', -1), file.token, {}, file.size, false};
+        m_api->direct(m_pwdId, m_stoken, item, [this](Result<QString> r) {
+            if (r.error && !m_cancelled && fallsBackToSave(r.error)) {
+                m_busy = false;
+                return fallBack(r.error);
+            }
+            if (handled(r.error))
+                return;
+            startChild(r.value);
+        });
+        return;
+    }
+    m_api->link(file.fid, [this](Result<QString> r) {
         if (handled(r.error))
             return;
         startChild(r.value);
@@ -321,9 +428,11 @@ void QuarkJob::startChild(const QString &url)
     spec.fileName = target.fileName();
     spec.engine = QStringLiteral("http");
     spec.queue = m_ctx.spec.queue;
-    spec.headers = {{QStringLiteral("Cookie"), m_api->credentials().cookie},
-                    {QStringLiteral("User-Agent"), m_api->credentials().userAgent},
-                    {QStringLiteral("Referer"), QStringLiteral("https://pan.quark.cn/")}};
+    // The links are OSS urls whose callback checks the cookie and Referer that fetched them.
+    spec.headers = {{QStringLiteral("User-Agent"), m_api->credentials().userAgent},
+                    {QStringLiteral("Referer"), m_settings.profile.referer()}};
+    if (const QString cookie = m_api->cookieHeader(); !cookie.isEmpty())
+        spec.headers.insert(QStringLiteral("Cookie"), cookie);
     spec.options = m_ctx.spec.options;   // connections, retries, proxy, ... as set on the task
     if (m_maxConnections > 0)
         spec.options.insert(QStringLiteral("maxConnections"), m_maxConnections);
@@ -414,6 +523,8 @@ void QuarkJob::finish(const QString &cleanupError)
 {
     const auto failed = std::count_if(m_ledger.files.begin(), m_ledger.files.end(),
                                       [](const LedgerFile &f) { return f.status == FileStatus::Failed; });
+    if (failed > 0 && m_ledger.mode == Mode::Direct)
+        return fail({ErrorKind::Download, QStringLiteral("%1 个文件下载失败 (没有转存, 网盘里没有残留; 重试只下失败的文件)").arg(failed)});
     if (failed > 0)
         return fail({ErrorKind::Download, QStringLiteral("%1 个文件下载失败; 已下载完的转存已删除, 失败的部分保留在网盘 "
                                                          "(重试只下失败的文件, 或点「清理网盘残留」)").arg(failed)});

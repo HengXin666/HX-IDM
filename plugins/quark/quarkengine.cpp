@@ -20,23 +20,38 @@ bool running(TaskState s)
 }
 } // namespace
 
-QuarkEngine::QuarkEngine(QObject *parent) : QObject(parent) {}
+QuarkEngine::QuarkEngine(const Profile &profile, QObject *parent) : QObject(parent)
+{
+    m_settings = Settings::fromJson({}, profile);
+}
+
+void QuarkEngine::setSettings(const Settings &s)
+{
+    const Profile profile = m_settings.profile;
+    m_settings = s;
+    m_settings.profile = profile;
+}
+
+bool QuarkEngine::mine(const QString &source) const
+{
+    return parseShareLink(QUrl(source), m_settings.profile).has_value();
+}
 
 int QuarkEngine::score(const TaskSpec &spec) const
 {
-    return parseShareLink(QUrl(spec.source)) ? 100 : 0;
+    return mine(spec.source) ? 100 : 0;
 }
 
 std::unique_ptr<Job> QuarkEngine::createJob(const JobContext &ctx)
 {
-    if (!parseShareLink(QUrl(ctx.spec.source)))
+    if (!mine(ctx.spec.source))
         return {};
     return std::make_unique<QuarkJob>(ctx, m_settings);
 }
 
 void QuarkEngine::onEvent(const TaskEvent &event)
 {
-    if (event.kind != TaskEvent::Kind::Removed || !parseShareLink(QUrl(event.task.spec.source)))
+    if (event.kind != TaskEvent::Kind::Removed || !mine(event.task.spec.source))
         return;
     const Ledger ledger = ledgerOf(event.task);
     if (ledger.leftoverFids().isEmpty() || !m_settings.autoClean) {
@@ -52,19 +67,19 @@ void QuarkEngine::onEvent(const TaskEvent &event)
 
 QFuture<SourceInfo> QuarkEngine::inspect(const TaskSpec &spec)
 {
-    const auto link = parseShareLink(QUrl(spec.source));
+    const auto link = parseShareLink(QUrl(spec.source), m_settings.profile);
     if (!link)
         return ready(SourceInfo{});
     const Credentials creds = loadCredentials(m_settings);
-    if (!creds.valid()) {
+    if (!creds.valid() && !m_settings.directLink) {   // with the direct path a guest can still read the share
         SourceInfo info;
         info.needsLogin = true;
-        info.error = QStringLiteral("未登录夸克");
+        info.error = QStringLiteral("未登录%1").arg(m_settings.profile.name);
         return ready(info);
     }
     auto promise = std::make_shared<QPromise<SourceInfo>>();
     promise->start();
-    auto *api = new Api(m_settings.apiBase, creds, this);
+    auto *api = new Api(m_settings.apiBase, creds, m_settings.profile, this);
     const auto answer = [promise, api](SourceInfo info) {
         promise->addResult(info);
         promise->finish();
@@ -107,7 +122,7 @@ Ledger QuarkEngine::ledgerOf(const TaskSnapshot &task) const
 
 QList<TaskAction> QuarkEngine::actions(const TaskSnapshot &task) const
 {
-    if (!parseShareLink(QUrl(task.spec.source)))
+    if (!mine(task.spec.source))
         return {};
     const Ledger ledger = ledgerOf(task);
     QList<TaskAction> out;
@@ -137,8 +152,8 @@ void QuarkEngine::cleanup(Ledger ledger, std::function<void(TaskActionResult)> d
         return done({true, QStringLiteral("网盘里没有本任务的残留"), false});
     const Credentials creds = loadCredentials(m_settings);
     if (!creds.valid())
-        return done({false, QStringLiteral("未登录夸克: 没找到 Cookie"), false});
-    auto *api = new Api(m_settings.apiBase, creds, this);
+        return done({false, QStringLiteral("未登录%1: 没找到 Cookie").arg(m_settings.profile.name), false});
+    auto *api = new Api(m_settings.apiBase, creds, m_settings.profile, this);
     api->remove(fids, [api, ledger, fids, done](Result<bool> r) mutable {
         api->deleteLater();
         if (r.error)
@@ -154,8 +169,8 @@ void QuarkEngine::cleanup(Ledger ledger, std::function<void(TaskActionResult)> d
 QFuture<TaskActionResult> QuarkEngine::runAction(const TaskSnapshot &task, const QString &actionId,
                                                  const QVariantMap &args)
 {
-    if (!parseShareLink(QUrl(task.spec.source)))
-        return ready(TaskActionResult{false, QStringLiteral("不是夸克任务"), false});
+    if (!mine(task.spec.source))
+        return ready(TaskActionResult{false, QStringLiteral("不是%1任务").arg(m_settings.profile.name), false});
     Ledger ledger = ledgerOf(task);
     if (actionId == QLatin1String("passcode")) {
         const QString code = args.value(QStringLiteral("passcode")).toString().trimmed();
@@ -205,14 +220,14 @@ QFuture<TaskActionResult> QuarkEngine::runAction(const TaskSnapshot &task, const
     return ready(TaskActionResult{false, QStringLiteral("未知操作 %1").arg(actionId), false});
 }
 
-Upstream QuarkEngine::driveUpstream()
+Upstream QuarkEngine::driveUpstream(const Profile &p)
 {
     Upstream u;
     u.id = QStringLiteral("drive");
-    u.name = QStringLiteral("夸克网盘官方 API");
-    u.url = QUrl(QStringLiteral("https://drive.quark.cn/1/clouddrive"));
+    u.name = QStringLiteral("%1官方 API").arg(p.id == QLatin1String("quark") ? QStringLiteral("夸克网盘") : p.name);
+    u.url = QUrl(p.apiBase);
     u.kind = UpstreamKind::NeedsLogin;
-    u.note = QStringLiteral("转存和取直链都用 Firefox (或 config.env / 手动) 里的夸克登录");
+    u.note = QStringLiteral("转存和取直链都用 Firefox (或 config.env / 手动) 里的%1登录; 不转存直接取链时游客可下小文件").arg(p.name);
     return u;
 }
 
@@ -222,12 +237,12 @@ QFuture<UpstreamStatus> QuarkEngine::probeDrive()
     if (!creds.valid()) {
         UpstreamStatus s;
         s.health = UpstreamHealth::NeedsLogin;
-        s.error = QStringLiteral("没找到夸克登录 cookie");
+        s.error = QStringLiteral("没找到%1登录 cookie").arg(m_settings.profile.name);
         return QtFuture::makeReadyValueFuture(s);
     }
     auto promise = std::make_shared<QPromise<UpstreamStatus>>();
     promise->start();
-    auto *api = new Api(m_settings.apiBase, creds, this);
+    auto *api = new Api(m_settings.apiBase, creds, m_settings.profile, this);
     api->probe([promise, api](Result<bool> r) {
         UpstreamStatus s;
         switch (r.error.kind) {

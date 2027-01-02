@@ -1,6 +1,7 @@
 #include "quarkapi.h"
 
 #include <QJsonDocument>
+#include <QNetworkCookie>
 #include <QNetworkReply>
 #include <QTimer>
 
@@ -53,23 +54,38 @@ void collectSaveFids(const QJsonValue &v, QStringList &out)
     }
 }
 
-Api::Api(QString base, Credentials creds, QObject *parent)
-    : QObject(parent), m_base(std::move(base)), m_creds(std::move(creds))
+Api::Api(QString base, Credentials creds, Profile profile, QObject *parent)
+    : QObject(parent), m_base(std::move(base)), m_creds(std::move(creds)), m_profile(std::move(profile))
 {
     while (m_base.endsWith(u'/'))
         m_base.chop(1);
 }
 
+QString Api::cookieHeader() const
+{
+    QStringList parts;
+    if (!m_creds.cookie.isEmpty())
+        parts << m_creds.cookie;
+    for (const auto &[name, value] : m_session)
+        parts << name + u'=' + value;
+    return parts.join(QStringLiteral("; "));
+}
+
 void Api::call(ApiStep step, const QString &path, const QJsonObject *body, Json done, bool hadPasscode)
 {
     const QString sep = path.contains(u'?') ? QStringLiteral("&") : QStringLiteral("?");
-    QNetworkRequest req(QUrl(m_base + path + sep + QStringLiteral("pr=ucpro&fr=pc")));
-    req.setRawHeader("Cookie", m_creds.cookie.toUtf8());
+    QNetworkRequest req(QUrl(m_base + path + sep + QStringLiteral("pr=%1&fr=pc").arg(m_profile.pr)));
+    const QString cookie = cookieHeader();
+    if (!cookie.isEmpty())
+        req.setRawHeader("Cookie", cookie.toUtf8());
     req.setRawHeader("User-Agent", m_creds.userAgent.toUtf8());
-    req.setRawHeader("Referer", "https://pan.quark.cn/");
-    req.setRawHeader("Origin", "https://pan.quark.cn");
+    req.setRawHeader("Referer", m_profile.referer().toUtf8());
+    req.setRawHeader("Origin", m_profile.web.toUtf8());
     req.setRawHeader("Accept", "application/json, text/plain, */*");
     req.setTransferTimeout(60000);
+    // The Cookie header is ours (cookieHeader); Set-Cookie is read by hand below, never by the manager's jar.
+    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     QNetworkReply *reply = nullptr;
     if (body) {
         req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json;charset=UTF-8"));
@@ -77,10 +93,22 @@ void Api::call(ApiStep step, const QString &path, const QJsonObject *body, Json 
     } else {
         reply = m_net.get(req);
     }
-    connect(reply, &QNetworkReply::finished, this, [reply, step, done = std::move(done), hadPasscode] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, step, done = std::move(done), hadPasscode] {
         reply->deleteLater();
         if (reply->error() == QNetworkReply::OperationCanceledError)
             return;   // aborted by abortAll(): the job is going away
+        const QString login = m_creds.cookie;
+        for (const QNetworkCookie &c : reply->header(QNetworkRequest::SetCookieHeader).value<QList<QNetworkCookie>>()) {
+            const QString name = QString::fromUtf8(c.name());
+            if (name.isEmpty() || login.startsWith(name + u'=') || login.contains(QStringLiteral("; ") + name + u'='))
+                continue;
+            const auto it = std::find_if(m_session.begin(), m_session.end(), [&](const auto &p) { return p.first == name; });
+            if (it != m_session.end())
+                it->second = QString::fromUtf8(c.value());
+            else
+                m_session.append({name, QString::fromUtf8(c.value())});
+        }
+        const Profile &profile = m_profile;
         const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
         Result<QJsonObject> r;
@@ -90,13 +118,13 @@ void Api::call(ApiStep step, const QString &path, const QJsonObject *body, Json 
             const int status = o.value(QLatin1String("status")).toInt(200);
             if (code != 0 || status >= 400 || http >= 400)
                 r.error = classify(step, http >= 400 ? http : status >= 400 ? status : http, code,
-                                   o.value(QLatin1String("message")).toString(), hadPasscode);
+                                   o.value(QLatin1String("message")).toString(), hadPasscode, profile);
             else
                 r.value = o;
         } else if (http == 0) {
-            r.error = classify(step, 0, -1, reply->errorString(), hadPasscode);
+            r.error = classify(step, 0, -1, reply->errorString(), hadPasscode, profile);
         } else {
-            r.error = classify(step, http, -1, QStringLiteral("HTTP %1, 返回的不是 JSON").arg(http), hadPasscode);
+            r.error = classify(step, http, -1, QStringLiteral("HTTP %1, 返回的不是 JSON").arg(http), hadPasscode, profile);
         }
         done(std::move(r));
     });
@@ -116,16 +144,17 @@ void Api::token(const QString &pwdId, const QString &passcode, Done<std::pair<QS
     }, !passcode.isEmpty());
 }
 
-void Api::detail(const QString &pwdId, const QString &stoken, Done<std::pair<QList<ShareItem>, QString>> done)
+void Api::detail(const QString &pwdId, const QString &stoken, Done<std::pair<QList<ShareItem>, QString>> done,
+                 const QString &pdirFid)
 {
-    detailPage(pwdId, stoken, 1, {}, {}, std::move(done));
+    detailPage(pwdId, stoken, pdirFid, 1, {}, {}, std::move(done));
 }
 
-void Api::detailPage(const QString &pwdId, const QString &stoken, int page, QList<ShareItem> acc, QString title,
-                     Done<std::pair<QList<ShareItem>, QString>> done)
+void Api::detailPage(const QString &pwdId, const QString &stoken, const QString &pdirFid, int page, QList<ShareItem> acc,
+                     QString title, Done<std::pair<QList<ShareItem>, QString>> done)
 {
     const QString path = QStringLiteral("/share/sharepage/detail?")
-        + query({{"pwd_id", pwdId}, {"stoken", stoken}, {"pdir_fid", QStringLiteral("0")}, {"force", QStringLiteral("0")},
+        + query({{"pwd_id", pwdId}, {"stoken", stoken}, {"pdir_fid", pdirFid}, {"force", QStringLiteral("0")},
                  {"_page", QString::number(page)}, {"_size", QString::number(kPage)}, {"_fetch_banner", QStringLiteral("0")},
                  {"_fetch_share", QStringLiteral("1")}, {"_fetch_total", QStringLiteral("1")},
                  {"_sort", QStringLiteral("file_type:asc,file_name:asc")}});
@@ -142,9 +171,9 @@ void Api::detailPage(const QString &pwdId, const QString &stoken, int page, QLis
                         o.value(QLatin1String("size")).toVariant().toLongLong(), isDir(o)});
         }
         if (list.size() >= kPage)
-            return detailPage(pwdId, stoken, page + 1, acc, title, done);
+            return detailPage(pwdId, stoken, pdirFid, page + 1, acc, title, done);
         Result<std::pair<QList<ShareItem>, QString>> out{{acc, title}, {}};
-        if (acc.isEmpty())   // code 0 with an empty list: cancelled, banned or emptied share
+        if (acc.isEmpty() && pdirFid == QLatin1String("0"))   // code 0, empty top: cancelled, banned or emptied share
             out.error = {ErrorKind::ShareGone, QStringLiteral("分享失效: 分享里没有内容")};
         done(out);
     });
@@ -276,6 +305,22 @@ void Api::link(const QString &fid, Done<QString> done)
                 return done({s(o, "download_url"), {}});
         }
         done({{}, {ErrorKind::Api, QStringLiteral("没有拿到下载直链 (文件可能被限制或已过期)")}});
+    });
+}
+
+void Api::direct(const QString &pwdId, const QString &stoken, const ShareItem &item, Done<QString> done)
+{
+    const QJsonObject body{{QStringLiteral("fids"), QJsonArray{item.fid}}, {QStringLiteral("fids_token"), QJsonArray{item.token}},
+                           {QStringLiteral("pwd_id"), pwdId}, {QStringLiteral("stoken"), stoken}};
+    call(ApiStep::Direct, QStringLiteral("/file/download"), &body, [fid = item.fid, done](Result<QJsonObject> r) {
+        if (r.error)
+            return done({{}, r.error});
+        for (const auto &v : r.value.value(QLatin1String("data")).toArray()) {
+            const QJsonObject o = v.toObject();
+            if (s(o, "fid") == fid && !s(o, "download_url").isEmpty())
+                return done({s(o, "download_url"), {}});
+        }
+        done({{}, {ErrorKind::Api, QStringLiteral("直接获取分享直链失败: 没有返回下载地址")}});
     });
 }
 

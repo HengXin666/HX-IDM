@@ -1,41 +1,35 @@
 #include "unpack.h"
 
+#include <archivesniff.h>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QStandardPaths>
 
 namespace hxidm::quark {
 
 namespace {
-const QRegularExpression kVolume(QStringLiteral("\\.7z\\.(\\d{3})$"), QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kHint(QStringLiteral("解压密[码碼]\\s*[:：]?\\s*(\\S+)"));
-
+// The bundled script also takes MP4 carriers whose payload the byte sniffer cannot see (a 7z in a stored zip entry)
 bool looksLikeArchive(const QString &path)
 {
+    if (unpack::sniffArchive(path).isArchive())
+        return true;
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
-        return false;
-    const QByteArray h = f.read(16);
-    return h.startsWith(QByteArray::fromHex("377abcaf271c")) || h.startsWith("PK\x03\x04") || h.startsWith("PK\x05\x06")
-        || h.mid(4, 4) == "ftyp";
+    return f.open(QIODevice::ReadOnly) && f.read(8).mid(4, 4) == "ftyp";
 }
 
-bool laterVolume(const QString &name)
+bool laterVolume(const QString &path)
 {
-    const auto m = kVolume.match(name);
-    return m.hasMatch() && m.captured(1) != QLatin1String("001");
+    const unpack::VolumeName v = unpack::volumeName(QFileInfo(path).fileName());
+    return v.index >= 0 && !v.first;
 }
 
 QString outDirFor(const QString &path)
 {
-    const QFileInfo fi(path);
-    QString stem = fi.fileName();
-    stem = kVolume.match(stem).hasMatch() ? stem.left(kVolume.match(stem).capturedStart()) : fi.completeBaseName();
-    return fi.dir().filePath(stem + QStringLiteral("_out"));
+    return QFileInfo(path).dir().filePath(unpack::archiveStem(path) + QStringLiteral("_out"));
 }
 
 // One archive after another; each may add nested candidates found in its output.
@@ -120,22 +114,13 @@ private:
         QDirIterator txt(dir, {QStringLiteral("*.txt"), QStringLiteral("*.TXT")}, QDir::Files, QDirIterator::Subdirectories);
         while (txt.hasNext()) {
             QFile f(txt.next());
-            if (f.open(QIODevice::ReadOnly)) {
-                const auto m = kHint.match(QString::fromUtf8(f.read(200000)));
-                if (m.hasMatch())
-                    password = m.captured(1).remove(QRegularExpression(QStringLiteral("[。，,;]+$")));
-            }
+            if (f.open(QIODevice::ReadOnly))
+                if (const QStringList hints = unpack::passwordHintsIn(QString::fromUtf8(f.read(200000))); !hints.isEmpty())
+                    password = hints.first();
         }
         QDirIterator it(dir, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
-            QString path = it.next();
-            for (const char *suffix : {"删除", "删"}) {   // "x.zip删除": the uploader's trick against scanners
-                const QString s = QString::fromUtf8(suffix);
-                if (path.endsWith(s) && QFile::rename(path, path.left(path.size() - s.size()))) {
-                    path.chop(s.size());
-                    break;
-                }
-            }
+            const QString path = unpack::stripScannerSuffix(it.next());
             if (!path.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive) && !laterVolume(path) && looksLikeArchive(path))
                 m_queue.append({path, password, depth});
         }

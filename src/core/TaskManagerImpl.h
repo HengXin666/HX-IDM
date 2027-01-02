@@ -115,8 +115,12 @@ private:
     void runAccelerators(TaskId id, quint64 generation);
     void runItemAccelerators(TaskId id, quint64 generation, qsizetype index);
     void applyItem(Task &t, const ResolvedItem &item);
+    // An item that is itself a page or share to resolve (a share link on an article page, a magnet, an article on
+    // a list page) and so cannot be one file of this task; it gets a task of its own (handoffSpec)
+    bool needsOwnTask(const Resolver *from, const TaskSpec &task, const ResolvedItem &item) const;
     void startJob(Task &t);
     void connectJob(TaskId id, Job *job);
+    TaskSpec withBrowserCookie(TaskSpec spec) const;   // + the CookieSources' Cookie when spec has none
     void failTask(Task &t, TaskError error);
     void dropJob(Task &t);
     void onJobState(TaskId id, TaskState s);

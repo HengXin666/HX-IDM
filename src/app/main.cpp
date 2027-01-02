@@ -240,6 +240,7 @@ int main(int argc, char *argv[])
     syncPlugins();
     QObject::connect(runtime.get(), &AppRuntime::pluginsChanged, &controller, syncPlugins, Qt::QueuedConnection);
     controller.upstreamList().setSource(runtime->upstreams());
+    QObject::connect(runtime.get(), &AppRuntime::taskNote, &controller, &AppController::addTaskNote);
     QObject::connect(runtime.get(), &AppRuntime::upstreamsChanged, &controller,
                      [&controller] { controller.upstreamList().refresh(); });
 

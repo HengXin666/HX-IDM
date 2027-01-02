@@ -1,0 +1,13 @@
+{
+  "id": "hx.lanzou",
+  "name": "蓝奏云",
+  "version": "1.0.0",
+  "description": "把蓝奏云分享链接（lanzou*.com/…）解析成直链；支持带提取码的分享（链接后 ?pwd= 或分享文字里的 密码:）和文件夹，无需登录",
+  "kind": ["resolver", "accelerator"],
+  "matches": ["^https?://([A-Za-z0-9-]+\\.)*(lanzou[a-z]?|lanzn|lanzb|lanpv|lanzoo)\\.com/(?!(file|fn|u|q|account\\.php|ajax[a-z]*\\.php)\\b)[A-Za-z0-9]+"],
+  "priority": 0,
+  "upstreams": [
+    { "id": "share", "name": "蓝奏云分享页", "url": "https://www.lanzoui.com", "kind": "official-api",
+      "note": "分享页 + 它自己的 ajax 接口, 不需要账号; 可能先返回阿里云防火墙挑战页 (acw_sc__v2), 插件会自己算" }
+  ]
+}

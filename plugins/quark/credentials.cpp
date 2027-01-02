@@ -16,6 +16,8 @@ namespace hxidm::quark {
 QHash<QString, QString> parseConfigEnv(const QString &path)
 {
     QHash<QString, QString> out;
+    if (path.isEmpty())
+        return out;
     QFile f(expandHome(path));
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
         return out;
@@ -90,7 +92,7 @@ QString firefoxProfileDir(const QString &configured)
     return newest;
 }
 
-QString firefoxQuarkCookie(const QString &profileDir)
+QString firefoxCookie(const QString &profileDir, const QString &domain, const QString &preferredHost)
 {
     const QString db = profileDir + QStringLiteral("/cookies.sqlite");
     if (profileDir.isEmpty() || !QFileInfo::exists(db))
@@ -111,16 +113,21 @@ QString firefoxQuarkCookie(const QString &profileDir)
         sql.setDatabaseName(tmp.filePath(QStringLiteral("cookies.sqlite")));
         if (sql.open()) {
             QSqlQuery q(sql);
-            q.exec(QStringLiteral("SELECT name, value, host, expiry FROM moz_cookies WHERE host LIKE '%quark.cn'"));
+            q.prepare(QStringLiteral("SELECT name, value, host, expiry FROM moz_cookies WHERE host LIKE ?"));
+            q.addBindValue(u'%' + domain);
+            q.exec();
             const double now = double(QDateTime::currentSecsSinceEpoch());
             while (q.next()) {
                 const QString name = q.value(0).toString(), value = q.value(1).toString(), host = q.value(2).toString();
                 double expiry = q.value(3).toDouble();
                 if (expiry > 1e11)
                     expiry /= 1000.0;   // newer Firefox stores milliseconds
+                const QString bare = host.startsWith(u'.') ? host.mid(1) : host;
+                if (bare != domain && !bare.endsWith(u'.' + domain))
+                    continue;   // LIKE '%uc.cn' also matches someotheruc.cn
                 if (name.isEmpty() || value.isEmpty() || (expiry > 0 && expiry < now))
                     continue;
-                const int rank = host == QLatin1String("pan.quark.cn") ? 3 : host == QLatin1String(".quark.cn") ? 2 : 1;
+                const int rank = bare == preferredHost ? 3 : bare == domain ? 2 : 1;
                 auto it = best.find(name);
                 if (it == best.end() || rank >= it->second.rank)
                     best[name] = Row{value, rank};
@@ -139,9 +146,10 @@ Credentials loadCredentials(const Settings &s)
 {
     const auto env = parseConfigEnv(s.configEnv);
     Credentials c;
-    c.userAgent = !s.userAgent.isEmpty() ? s.userAgent : env.value(QStringLiteral("QUARK_UA"), QString::fromLatin1(kDefaultUa));
+    const QString prefix = s.profile.envPrefix;
+    c.userAgent = !s.userAgent.isEmpty() ? s.userAgent : env.value(prefix + QStringLiteral("_UA"), s.profile.userAgent);
     const auto useConfig = [&] {
-        c.cookie = env.value(QStringLiteral("QUARK_COOKIE"));
+        c.cookie = env.value(prefix + QStringLiteral("_COOKIE"));
         c.source = c.cookie.isEmpty() ? QString() : QStringLiteral("config");
         return !c.cookie.isEmpty();
     };
@@ -155,13 +163,38 @@ Credentials loadCredentials(const Settings &s)
             useConfig();
         return c;
     }
-    c.cookie = firefoxQuarkCookie(firefoxProfileDir(s.firefoxProfile));
+    c.cookie = firefoxCookie(firefoxProfileDir(s.firefoxProfile), s.profile.cookieDomain, s.profile.loginHost);
     if (!c.cookie.isEmpty()) {
         c.source = QStringLiteral("firefox");
         return c;
     }
     if (!useConfig())
         useManual();
+    return c;
+}
+
+} // namespace hxidm::quark
+
+namespace hxidm::quark {
+
+QString cookieHeader(const QHash<QString, QString> &headers)
+{
+    for (auto it = headers.begin(); it != headers.end(); ++it)
+        if (it.key().compare(QLatin1String("Cookie"), Qt::CaseInsensitive) == 0)
+            return it.value().trimmed();
+    return {};
+}
+
+Credentials loadCredentials(const Settings &s, const QHash<QString, QString> &taskHeaders)
+{
+    const QString browser = s.cookieSource == CookieSource::Manual ? QString() : cookieHeader(taskHeaders);
+    if (browser.isEmpty())
+        return loadCredentials(s);
+    Credentials c;
+    const auto env = parseConfigEnv(s.configEnv);
+    c.userAgent = !s.userAgent.isEmpty() ? s.userAgent : env.value(s.profile.envPrefix + QStringLiteral("_UA"), s.profile.userAgent);
+    c.cookie = browser;
+    c.source = QStringLiteral("browser");
     return c;
 }
 

@@ -104,7 +104,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build pkg-config file patchelf librsvg2-bin \
-            desktop-file-utils dbus libtorrent-rasterbar-dev libboost-dev libcurl4-openssl-dev libssl-dev \
+            desktop-file-utils dbus libtorrent-rasterbar-dev libboost-dev libcurl4-openssl-dev libssl-dev liblz4-dev \
             libgl-dev libegl-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
             libwayland-client0 libwayland-cursor0 libwayland-egl1 extra-cmake-modules \

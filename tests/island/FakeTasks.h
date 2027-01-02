@@ -27,6 +27,8 @@ public:
     QList<Resolver *> resolversFor(const QUrl &) const override { return {}; }
     QList<Accelerator *> acceleratorsFor(const TaskSpec &) const override { return {}; }
     QList<Hook *> hooks() const override { return {}; }
+    void addCookieSource(CookieSource *) override {}
+    QList<CookieSource *> cookieSources() const override { return {}; }
     QList<Engine *> engines() const override { return {}; }
 };
 

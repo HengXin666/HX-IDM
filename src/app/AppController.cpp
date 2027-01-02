@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTextStream>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 
 namespace hxidm::app {
@@ -51,7 +52,8 @@ QList<BatchLine> parseBatch(const QString &batch)
 } // namespace
 
 AppController::AppController(TaskManager *tasks, AppSettings *settings, bool demo, QObject *parent)
-    : QObject(parent), tm_(tasks), settings_(settings), demo_(demo), model_(tasks), plugins_(settings)
+    : QObject(parent), tm_(tasks), settings_(settings), demo_(demo), model_(tasks), plugins_(settings),
+      browser_(tasks, settings)
 {
     filter_.setSourceModel(&model_);
     filter_.setGroupBySeries(settings_->value(QStringLiteral("ui/groupBySeries")).toBool());
@@ -252,7 +254,17 @@ void AppController::preview(const QString &batch)
             });
             continue;
         }
-        resolvers.first()->resolve(QUrl(line.source), {}).then(this, [results, i, item, hasOutName, finishOne](ResolveResult r) mutable {
+        // the page as the user's browser sees it: its login cookie (CookieSource), looked up off the UI thread
+        const QUrl url(line.source);
+        Resolver *resolver = resolvers.first();
+        QtConcurrent::run([sources = tm_->registry().cookieSources(), url] {
+            for (CookieSource *c : sources)
+                if (QString v = c->cookieHeaderFor(url); !v.isEmpty())
+                    return QHash<QString, QString>{{QStringLiteral("Cookie"), v}};
+            return QHash<QString, QString>{};
+        }).then(this, [resolver, url](const QHash<QString, QString> &headers) {
+            return resolver->resolve(url, headers);
+        }).unwrap().then(this, [results, i, item, hasOutName, finishOne](ResolveResult r) mutable {
             if (!r.error.isEmpty()) {
                 item.insert(QStringLiteral("error"), r.error);
             } else if (r.items.size() == 1) {

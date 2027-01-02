@@ -33,6 +33,16 @@ void HookProxy::onEvent(const TaskEvent &event)
     });
 }
 
+QString CookieSourceProxy::cookieHeaderFor(const QUrl &url) const
+{
+    return with(QString(), [&](CookieSource *c) { return c->cookieHeaderFor(url); });
+}
+
+QList<BrowserPage> CookieSourceProxy::openPages() const
+{
+    return with(QList<BrowserPage>(), [](CookieSource *c) { return c->openPages(); });
+}
+
 int EngineProxy::score(const TaskSpec &spec) const
 {
     return with(0, [&](Engine *e) { return e->score(spec); });

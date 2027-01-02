@@ -18,11 +18,20 @@ void RegistryImpl::addEngine(Engine *e) { addUnique(m_engines, e); }
 void RegistryImpl::addResolver(Resolver *r) { addUnique(m_resolvers, r); }
 void RegistryImpl::addAccelerator(Accelerator *a) { addUnique(m_accelerators, a); }
 void RegistryImpl::addHook(Hook *h) { addUnique(m_hooks, h); }
+void RegistryImpl::addCookieSource(CookieSource *c) { addUnique(m_cookieSources, c); }
 
 void RegistryImpl::removeEngine(Engine *e) { m_engines.removeAll(e); }
 void RegistryImpl::removeResolver(Resolver *r) { m_resolvers.removeAll(r); }
 void RegistryImpl::removeAccelerator(Accelerator *a) { m_accelerators.removeAll(a); }
 void RegistryImpl::removeHook(Hook *h) { m_hooks.removeAll(h); }
+void RegistryImpl::removeCookieSource(CookieSource *c) { m_cookieSources.removeAll(c); }
+
+QList<CookieSource *> RegistryImpl::cookieSources() const
+{
+    QList<CookieSource *> out = m_cookieSources;
+    std::ranges::stable_sort(out, std::greater<>{}, [](CookieSource *c) { return c->priority(); });
+    return out;
+}
 
 Engine *RegistryImpl::engineFor(const TaskSpec &spec) const
 {

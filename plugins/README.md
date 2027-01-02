@@ -7,7 +7,7 @@
 | 脚本插件 | 一个目录: `manifest.json` + `main.js`, 跑在 QJSEngine 里 | 站点解析, 网盘直链, 镜像规则, 大部分扩展 |
 | C++ 插件 | Qt 插件动态库 (`.so` / `.dll` / `.dylib`), 实现 `hxidm::Plugin` | 新协议引擎, 要用原生库或高性能的场景 |
 
-搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.2` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
+搜索目录 (按顺序): `<AppDataLocation>/plugins`, `<程序目录>/plugins`. 每个子目录含 `manifest.json` 即脚本插件, 每个动态库且 IID 为 `org.hx.idm.Plugin/1.3` 即 C++ 插件. 插件 id 必须唯一, 重复的会被标记错误并忽略.
 
 插件可在运行时启用 / 禁用 / 重新加载 / 修改设置 (设置页由 `settings` schema 自动生成, 持久化在数据库里). 插件出错 (语法错误, 抛异常, 超时, 死循环) 只会让这次调用失败, 不会拖垮程序.
 
@@ -19,8 +19,14 @@
 | `mirror-list` | JS accelerator | 按 `{from 正则, to 模板}` 规则生成镜像地址, 追加到下载源 |
 | `netdisk-template` | JS resolver | 网盘 "分享链接 -> 直链" 的骨架: 登录 Cookie, 提取码, needsLogin, 多文件 |
 | `qq-flash-transfer` | JS resolver | QQ 闪传分享链接 `qfile.qq.com/q/<code>` -> 直链: 免登录, 递归子文件夹, 按 sha1 去重 |
+| `lanzou` | JS resolver + accelerator | 蓝奏云分享 -> 直链: 免登录, 提取码, 文件夹 (每个文件下载开始时再取直链), 自动过阿里云 WAF. 见 [docs/plugins/lanzou.md](../docs/plugins/lanzou.md) |
+| `tianyi` | JS resolver | 天翼云盘分享 -> 直链: 登录 Cookie 换 accessToken, md5 签名取链, 访问码, 文件夹. 见 [docs/plugins/tianyi.md](../docs/plugins/tianyi.md) |
+| `mikuclub` | JS resolver | 终音社文章页 `mikuclub.*/<id>` → 每个下载点一项: 网盘分享 (访问码补成 `?pwd=`, 交给网盘插件) / 直链 / 磁力, `extra` 带 `group.name` (文章标题) `share.code` `unpack.password`; 要浏览器登录 Cookie, 没有或失效 → needsLogin. 最新发布 / 分区列表页 → 当页文章供勾选 |
+| `unpack` | C++ hook | 下载完自动解压: 按内容认包 (伪装 mp4/txt, 分卷, 嵌套 3 层), 用 HX-Erabu 解到 `<文章名或包名>/`, 状态写进任务日志. 见 [docs/plugins/unpack.md](../docs/plugins/unpack.md) |
 | `hello-hook` | C++ hook | 最小 C++ 插件, 记录每个任务事件 (可选写入 `logFile`) |
-| `quark` | C++ engine + hook | 夸克网盘分享: 转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
+| `browser-session` | C++ cookie source | 本机 Firefox 正在用的配置: 打开的标签页给「浏览器」页, 登录 Cookie 给解析和下载 (只读副本, 可按站点关掉). 见 [docs/plugins/browser-session.md](../docs/plugins/browser-session.md) |
+| `quark` | C++ engine + hook (两个插件 `hx.quark`, `hx.uc`) | 夸克网盘 / UC网盘分享: 先不转存直接取直链, 被拒时转存 → 取直链 → 交给 http 引擎分片下载 → 只删本次转存; 任务操作 输入提取码 / 清理网盘残留 / 命名并解压. 见 [docs/plugins/quark.md](../docs/plugins/quark.md) |
+| `baidu` | C++ engine + hook (`hx.baidu`) | 百度网盘分享: 火狐登录 (BDUSS) 验证提取码, 列子目录; 先试不转存 (`sharedownload`), 被拒时转存到临时目录 → dlink (UA `pan.baidu.com`) → http 引擎分片下载 → 删临时目录; 任务操作 输入提取码 / 清理网盘残留. 见 [docs/plugins/baidu.md](../docs/plugins/baidu.md) |
 
 ## 脚本插件
 
@@ -132,7 +138,7 @@ needs-login), 用读到的登录 cookie 列一次网盘根目录判断 可用 / 
 
 | API | 说明 |
 |---|---|
-| `hx.fetch(url, {method, headers, body})` | 返回 Promise `{status, ok, url (重定向后的), headers (小写键), text, json()}`. 只允许 http / https; 网络错误时 reject; 单次超时同调用超时; 响应最多读 16 MiB |
+| `hx.fetch(url, {method, headers, body, redirect, credentials})` | 返回 Promise `{status, ok, url (重定向后的), headers (小写键), cookies (本次响应 Set-Cookie 的 名→值), text, json()}`. `redirect: 'manual'` 不跟跳, 直接返回 3xx (读 `headers.location`); `credentials: 'omit'` 不用插件共享的 cookie jar (只发 `headers.Cookie`, 也不存响应的 cookie), 自己管 cookie 的插件用它. 只允许 http / https; 网络错误时 reject; 单次超时同调用超时; 响应最多读 16 MiB |
 | `hx.settings` | 只读对象: schema 默认值 + 用户设置. 用户改设置后立即生效 |
 | `hx.cookies(domain)` | 取 cookie: 先查 `settings.cookies[domain]`, 再用本次 `resolve` 传入的 `Cookie` 头, 最后 `settings.cookie`. (占位实现, 以后接浏览器扩展的 cookie) |
 | `hx.log(...args)` / `console.log` | 写到程序日志 (`hxidm.plugin`) 和插件页 |

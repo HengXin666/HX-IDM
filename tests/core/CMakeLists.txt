@@ -5,7 +5,7 @@ function(hxidm_core_test name)
     set_tests_properties(core.${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endfunction()
 
-foreach(t tst_statemachine tst_store tst_schedule tst_bandwidth tst_parser tst_grouping tst_export tst_taskmanager tst_resolveditems tst_multitask tst_shutdown)
+foreach(t tst_statemachine tst_store tst_schedule tst_bandwidth tst_parser tst_grouping tst_export tst_taskmanager tst_resolveditems tst_multitask tst_shutdown tst_handoff)
     hxidm_core_test(${t})
 endforeach()
 
@@ -32,4 +32,12 @@ if(TARGET hxidm_http)
     target_link_libraries(tst_cpu_budget PRIVATE hxidm_core hxidm_http Qt6::Test Qt6::Network)
     add_test(NAME core.tst_cpu_budget COMMAND tst_cpu_budget)
     set_tests_properties(core.tst_cpu_budget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+# #32: CookieSource in the pipeline, with the browser-session plugin's reader on a synthetic profile
+if(TARGET hxidm_http AND TARGET hxidm_browser_core)
+    qt_add_executable(tst_cookiesource tst_cookiesource.cpp ../browser/profilefixture.h ../plugin/testhttpserver.h)
+    target_link_libraries(tst_cookiesource PRIVATE hxidm_core hxidm_http hxidm_browser_core Qt6::Test Qt6::Network Qt6::Sql)
+    add_test(NAME core.tst_cookiesource COMMAND tst_cookiesource)
+    set_tests_properties(core.tst_cookiesource PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endif()

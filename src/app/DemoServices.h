@@ -30,7 +30,10 @@ public:
     QList<Accelerator *> acceleratorsFor(const TaskSpec &) const override { return {}; }
     QList<Hook *> hooks() const override { return hooks_; }
     QList<Engine *> engines() const override { return engines_; }
+    void addCookieSource(CookieSource *c) override { cookies_.append(c); }
+    QList<CookieSource *> cookieSources() const override { return cookies_; }
 private:
+    QList<CookieSource *> cookies_;
     QList<Engine *> engines_;
     QList<Resolver *> resolvers_;
     QList<Accelerator *> accelerators_;

@@ -61,6 +61,7 @@ signals:
     void pluginsChanged();
     void upstreamsChanged();
     void showRequested();          // HX-Island "打开": show or re-create the window
+    void taskNote(quint64 taskId, const QString &line);   // a plugin's line for one task's log (PluginHost::taskNote)
 
 private:
     AppRuntime() = default;

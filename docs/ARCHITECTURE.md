@@ -76,6 +76,15 @@ from them exactly and still charges moved bytes to the buckets so http and bt sh
   the file name) → accelerators by priority → engine; several items: one task, engine `multi` (`MultiJob`), all
   items or `options.wantedFiles`, no prompt unless `autoSelect = false`. A resolver puts a folder in `title`
   (`share/a.mp4`) only for several items.
+- Item metadata (#32): `ResolvedItem.extra` keys `unpack.password` (`\n` separated), `share.code` and `group.name`
+  become top-level `TaskSpec.options` keys (the task's own value wins; passwords merge). One item: on the task. Several:
+  `group.name` when every item agrees, every password; each file's own spec gets its item's keys.
+- Hand-off (#32): an item that is a page or share of its own becomes a task of its own (same save dir, queue and
+  options, the item's url, headers and metadata, `options.resolveHops` + 1, at most 3) that resolves again: a
+  `magnet:` / `ed2k://` / `thunder://` link, a url another resolver (priority ≥ 0) takes, one its own resolver takes
+  with no accelerator for it (an article on a list page), or one a `plugin.*` share engine takes. The rest stay; the
+  task keeps their indices in `wantedFiles`. With nothing left, the task itself goes on as the first handed-off item.
+  Both add paths (new download, 浏览器 page's one task per page) go through this.
 - Per-plugin settings persisted in Store, rendered from `settingsSchema` on the settings page. Enable/disable at runtime.
 - Examples in `plugins/`: `example-resolver` (JS, generic page media sniffer), `example-accelerator` (JS, mirror list), `example-cpp` (C++ hook).
 - Site engines (netdisk shares that need several authed calls, side effects and cleanup) are C++ plugins providing an
@@ -109,7 +118,35 @@ parse server: opt-in, labelled, never probed in the background). Health is `Upst
   (docs/perf-resident.md).
 - UI: `app.upstreams` (UpstreamListModel) → 插件 page / 设置 › 插件 card 解析插件 · 直链上游; the new-task dialog
   shows a status dot for the plugin that takes the pasted link.
-- Plugin IID is `org.hx.idm.Plugin/1.2` since the vtable grew (1.2: `Resolver::priority()`, #28).
+- Plugin IID is `org.hx.idm.Plugin/1.3` since the vtable grew (1.2: `Resolver::priority()`, #28; 1.3:
+  `Plugin::cookieSources()`, #32).
+
+### 4.2 Browser login state: `CookieSource` (#32)
+
+A plugin can give core the user's own login for a url from a browser on this machine: `Plugin::cookieSources()`,
+each a `CookieSource { id, name, priority, cookieHeaderFor(url) -> "a=1; b=2", openPages() }`. `Registry::
+addCookieSource` / `cookieSources()` (by priority, ties in add order); the host registers a gated proxy per source,
+so a switched-off plugin answers nothing. Helpers in services.h: `cookieHeaderFor(registry, url)` (first non-empty,
+http(s) only) and `withCookieFor(registry, url, headers)` (adds `Cookie` unless the headers have one, any case).
+
+- Where core asks: before `Resolver::resolve(url, headers)` (the page's cookie) and when a job is created
+  (`startJob` for one file, `MultiJob::setSpecFilter` for each file of a share), always for the spec's own url and
+  only when the spec carries no Cookie. The looked-up value goes into that call / `JobContext` only: it is never
+  written to the task, so a restart asks again and a re-login in the browser takes effect. A Cookie the user or a
+  resolver set wins. The new-download preview (`AppController::preview`) does the same, off the UI thread.
+- Per-site opt-out is the source's own setting (browser-session: 不使用登录态的网站); core has no list of its own.
+- Sources are thread-safe and cache; values never go to logs.
+- `openPages()` (`BrowserPage {url, title, window, index, active}`) feeds the app's 浏览器 page (src/app
+  `BrowserModel`, `PageDiscovery`): it fetches a tab with the cookie (redirects followed by hand, the cookie looked
+  up again per host), scans it off the UI thread for file links, media, netdisk shares (+ 提取码), magnets, asks the
+  site resolvers that match the tab (priority >= 0; the catch-all sniffer is not asked), HEADs files for size, and
+  marks de-dup (a task with the url, the same name + size in the download folder, another tab). Items are only
+  listed; 下载所选 adds tasks (a site's items as one task of the page with `wantedFiles`).
+- Why the contract grew instead of a plugin-private channel: the resolvers written in parallel (mikuclub) and every
+  http download need the login without knowing where it comes from, and the app must list tabs without linking
+  plugin code. Implementers updated: RegistryImpl, DemoRegistry, the test registries (tests/plugin, tests/api,
+  tests/island).
+- Plugin: `plugins/browser-session` (docs/plugins/browser-session.md).
 
 ## 5. Core (src/core, owner W3)
 
@@ -122,14 +159,14 @@ event bus → hooks, SourceParser (url / magnet / .torrent / ed2k / batch text w
 
 REST `/api/v1/*` + `/api/v1/openapi.json`, aria2-compatible JSON-RPC `/jsonrpc` (HTTP + WebSocket), MCP `/mcp`
 (stateless streamable HTTP, the same 15 tool names as FluxDown), bearer token; default `127.0.0.1:17800`, off until enabled.
-`hxidm` CLI (ping/add/list/pause/resume/remove, `--json`, `--local`). Browser: MV3 extension + native messaging host
+`hxidm` CLI (ping/add/list/pause/resume/remove, `--json`, `--local`; `browser-tabs` reads the local Firefox profile with the browser-session reader, no server). Browser: MV3 extension + native messaging host
 (`hxidm --native-messaging`, which hands downloads to the running app over its SingleInstance socket and starts it
 hidden when none runs; REST only as a fallback), download interception (Firefox: pause, hand over, erase), media
 sniffing, magnet: clicks, Alt+Click bypass, context-menu send / download all links. Firefox install: browser/README.md.
 
 ## 7. UI (qml/, owner W5; new components in HX-UI-Qt, owner W6)
 
-Sidebar (All / Downloading / Completed / Queues / Categories / RSS / Plugins / Settings), task list with progress,
+Sidebar (All / Downloading / Completed / Queues / Categories / 浏览器 / RSS / Plugins / Settings), task list with progress,
 speed, ETA, series grouping, multi-select + TXT export; new-download dialog (multi-line batch, resolver preview,
 file tree for torrents); details pane: segment/piece map, per-segment speed, peers, files, trackers, log;
 global speed graph; settings; tray; light/dark via HxUi Theme; floating drop target; notifications via HxUi notice.

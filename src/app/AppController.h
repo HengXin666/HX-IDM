@@ -6,6 +6,7 @@
 #pragma once
 
 #include "AppSettings.h"
+#include "BrowserModel.h"
 #include "PluginListModel.h"
 #include "RssBridge.h"
 #include "TaskFilterModel.h"
@@ -24,6 +25,7 @@ class AppController : public QObject {
     Q_PROPERTY(QObject *plugins READ plugins CONSTANT)
     Q_PROPERTY(QObject *rss READ rss CONSTANT)
     Q_PROPERTY(QObject *upstreams READ upstreams CONSTANT)
+    Q_PROPERTY(QObject *browser READ browser CONSTANT)
     Q_PROPERTY(QVariantList downHistory READ downHistory NOTIFY speedSampled)
     Q_PROPERTY(QVariantList upHistory READ upHistory NOTIFY speedSampled)
     Q_PROPERTY(double downSpeed READ downSpeed NOTIFY speedSampled)
@@ -45,6 +47,8 @@ public:
     PluginListModel &pluginList() { return plugins_; }
     QObject *rss() { return &rss_; }
     QObject *upstreams() { return &upstreams_; }
+    QObject *browser() { return &browser_; }
+    BrowserModel &browserModel() { return browser_; }
     UpstreamListModel &upstreamList() { return upstreams_; }
     void setRss(rss::RssService *service) { rss_.setService(service); }
     QVariantList downHistory() const { return downHistory_; }
@@ -94,6 +98,7 @@ public:
     Q_INVOKABLE QString defaultExportPath() const;
     Q_INVOKABLE void setQueue(const QString &name, int maxActive, const QString &startCron, const QString &stopCron);
     Q_INVOKABLE QStringList taskLog(qulonglong id) const;
+    void addTaskNote(qulonglong id, const QString &line) { log(TaskId{id}, line); }   // a plugin's line (解压中 ...)
 
     // Site plugins (AppControllerActions.cpp). A share blob pasted or copied becomes its links; a preview line that
     // needs an extraction code says needsPasscode, and withPasscode puts the code on those lines before add().
@@ -146,6 +151,7 @@ private:
     PluginListModel plugins_;
     UpstreamListModel upstreams_;
     RssBridge rss_;
+    BrowserModel browser_;
     QTimer sampler_;
     bool samplingAllowed_ = true;
     bool speedShown_ = true;

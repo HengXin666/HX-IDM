@@ -22,7 +22,7 @@ function categoryIcon(c) {
 function engineText(e) {
     const known = { http: "HTTP", https: "HTTP", bt: "BitTorrent", hls: "HLS", dash: "DASH", ftp: "FTP",
                     ed2k: "eD2k", multi: qsTr("多文件"),
-                    "plugin.quark": qsTr("夸克网盘") }
+                    "plugin.quark": qsTr("夸克网盘"), "plugin.uc": qsTr("UC网盘"), "plugin.baidu": qsTr("百度网盘") }
     if (!e) return ""
     if (known[e]) return known[e]
     const s = String(e)

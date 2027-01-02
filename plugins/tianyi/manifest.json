@@ -1,0 +1,24 @@
+{
+  "id": "hx.tianyi",
+  "name": "天翼云盘",
+  "version": "1.0.0",
+  "description": "把天翼云盘分享链接（cloud.189.cn/t/…）解析成直链；支持访问码（?pwd=）和文件夹，需要在火狐登录 cloud.189.cn",
+  "kind": ["resolver"],
+  "matches": ["^https?://cloud\\.189\\.cn/(t/[A-Za-z0-9]+|web/share\\?(.*&)?code=[A-Za-z0-9]+)"],
+  "priority": 0,
+  "upstreams": [
+    { "id": "share", "name": "天翼云盘分享接口", "url": "https://cloud.189.cn", "kind": "official-api",
+      "note": "分享信息和文件列表, 不需要登录",
+      "probe": { "url": "/api/open/share/getShareInfoByCodeV2.action?shareCode=hxidmprobe", "okPattern": "res_code" } },
+    { "id": "download", "name": "天翼云盘取直链接口", "url": "https://api.cloud.189.cn", "kind": "needs-login",
+      "note": "用登录 Cookie 换 accessToken, 再用签名请求取直链" }
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "cookie": { "type": "string", "title": "登录 Cookie (没有从火狐读到时用)", "secret": true, "default": "" },
+      "webBase": { "type": "string", "title": "网页接口地址", "default": "https://cloud.189.cn" },
+      "apiBase": { "type": "string", "title": "开放接口地址", "default": "https://api.cloud.189.cn" }
+    }
+  }
+}

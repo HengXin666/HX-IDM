@@ -29,6 +29,8 @@ public:
     QList<hxidm::Resolver *> resolversFor(const QUrl &) const override { return {}; }
     QList<hxidm::Accelerator *> acceleratorsFor(const hxidm::TaskSpec &) const override { return {}; }
     QList<hxidm::Hook *> hooks() const override { return {}; }
+    void addCookieSource(hxidm::CookieSource *) override {}
+    QList<hxidm::CookieSource *> cookieSources() const override { return {}; }
     QList<hxidm::Engine *> engines() const override
     {
         return {const_cast<FakeEngine *>(&m_http), const_cast<FakeEngine *>(&m_bt)};
