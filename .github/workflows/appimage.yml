@@ -83,7 +83,7 @@ jobs:
           else RELEASE="${VERSION}-r$(git rev-list --count HEAD)-g$(git rev-parse --short=7 HEAD)"; fi
           echo "RELEASE=${RELEASE}" >> "${GITHUB_ENV}"
 
-      # The HX-UI-Qt ref CMakeLists.txt pins (a tag or, until the modern UI is tagged, a commit of it); a manual run
+      # The HX-UI-Qt tag CMakeLists.txt pins; a manual run
       # may name another ref. The download components (src/qml/SpeedGraph.qml ...) must be in it.
       - name: HX-UI-Qt checkout
         env:
