@@ -15,6 +15,21 @@ target_link_libraries(hxidm_hello_hook PRIVATE Qt6::Core)
 set_target_properties(hxidm_hello_hook PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
 target_sources(hxidm_hello_hook PRIVATE hello-hook/hellohook.json)
 
+# 下载完自动解压 (plugins/unpack): archive sniffing + the extract runner live in a static lib the tests and the quark
+# plugin link; the module wraps the hook.
+qt_add_library(hxidm_unpack_core STATIC
+    unpack/archivesniff.h unpack/archivesniff.cpp
+    unpack/unpacker.h unpack/unpacker.cpp
+    unpack/unpackhook.h unpack/unpackhook.cpp)
+target_include_directories(hxidm_unpack_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/unpack)
+target_link_libraries(hxidm_unpack_core PUBLIC hxidm::contract Qt6::Core)
+set_target_properties(hxidm_unpack_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+qt_add_plugin(hxidm_unpack CLASS_NAME UnpackPlugin unpack/unpackplugin.h unpack/unpackplugin.cpp)
+target_link_libraries(hxidm_unpack PRIVATE hxidm_unpack_core)
+set_target_properties(hxidm_unpack PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HXIDM_PLUGIN_OUTPUT_DIR})
+target_sources(hxidm_unpack PRIVATE unpack/unpack.json)
+
 # Quark share engine (plugins/quark): the flow lives in a static lib the tests link directly; the module wraps it.
 qt_add_library(hxidm_quark_core STATIC
     quark/quarkcommon.h quark/quarkcommon.cpp
@@ -26,7 +41,7 @@ qt_add_library(hxidm_quark_core STATIC
     quark/quarkengine.h quark/quarkengine.cpp)
 target_include_directories(hxidm_quark_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/quark)
 # Contract headers and their moc only; never the host's module libs.
-target_link_libraries(hxidm_quark_core PUBLIC hxidm::contract Qt6::Network Qt6::Sql)
+target_link_libraries(hxidm_quark_core PUBLIC hxidm::contract hxidm_unpack_core Qt6::Network Qt6::Sql)
 target_compile_definitions(hxidm_quark_core PRIVATE HXIDM_QUARK_BUNDLED_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}/quark")
 set_target_properties(hxidm_quark_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The module carries its own copy of the contract moc (Job signals), so that lib must be PIC too.
