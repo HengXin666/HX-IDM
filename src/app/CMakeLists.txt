@@ -9,6 +9,8 @@ qt_add_library(hxidm_appmodels STATIC
     DemoTaskManager.h DemoTaskManager.cpp DemoTaskSeed.cpp
     DemoServices.h DemoServices.cpp
     AppController.h AppController.cpp AppControllerActions.cpp
+    PageDiscovery.h PageDiscovery.cpp
+    BrowserModel.h BrowserModel.cpp
     ShareText.h ShareText.cpp
     AppSettings.h AppSettings.cpp
     PluginListModel.h PluginListModel.cpp
@@ -30,7 +32,7 @@ qt_add_library(hxidm_wiring STATIC wiring.h wiring.cpp wiringparts.h wiringparts
 target_link_libraries(hxidm_wiring PUBLIC hxidm_appmodels hxidm_core hxidm_http hxidm_bt hxidm_media
     hxidm_plugin hxidm_hooks hxidm_rss hxidm_api hxidm_island)
 target_compile_definitions(hxidm_wiring PRIVATE HXIDM_PLUGIN_BUILD_DIR="${HXIDM_PLUGIN_OUTPUT_DIR}")
-add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_quark hxidm_js_plugins)
+add_dependencies(hxidm_wiring hxidm_hello_hook hxidm_quark hxidm_browser_session hxidm_js_plugins)
 
 # NativeBridge: `hxidm --native-messaging` hands browser downloads to the running app (SingleInstance, then REST).
 qt_add_library(hxidm_nativebridge STATIC NativeBridge.h NativeBridge.cpp)
@@ -84,6 +86,12 @@ if(HXIDM_BUILD_TESTS)
         HXIDM_PROJECT_VERSION="${PROJECT_VERSION}")
     add_test(NAME app_models COMMAND tst_appmodels)
     set_tests_properties(app_models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 浏览器 page (#32): page discovery and BrowserModel on a local site and a synthetic Firefox profile
+    qt_add_executable(tst_discovery tests/tst_discovery.cpp)
+    target_link_libraries(tst_discovery PRIVATE hxidm_appmodels hxidm_core hxidm_browser_core Qt6::Test Qt6::Sql)
+    add_test(NAME app_discovery COMMAND tst_discovery)
+    set_tests_properties(app_discovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
     qt_add_executable(tst_upstreammodel tests/tst_upstreammodel.cpp)
     target_link_libraries(tst_upstreammodel PRIVATE hxidm_appmodels Qt6::Test)
