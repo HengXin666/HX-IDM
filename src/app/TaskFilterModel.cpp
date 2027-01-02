@@ -14,6 +14,28 @@ TaskFilterModel::TaskFilterModel(QObject *parent) : QSortFilterProxyModel(parent
     sort(0);
 }
 
+void TaskFilterModel::setSourceModel(QAbstractItemModel *model)
+{
+    QSortFilterProxyModel::setSourceModel(model);
+    tellSortFilterRoles();
+}
+
+void TaskFilterModel::tellSortFilterRoles()
+{
+    auto *list = qobject_cast<TaskListModel *>(sourceModel());
+    if (!list)
+        return;
+    using R = TaskListModel;
+    QList<int> roles{R::StateRole, R::CategoryRole, R::QueueRole, R::NameRole, R::SourceRole};   // filterAcceptsRow
+    if (group_)
+        roles.append(R::SeriesRole);
+    roles.append(sortKey_ == QLatin1String("size")       ? R::TotalRole
+                 : sortKey_ == QLatin1String("progress") ? R::ProgressRole
+                 : sortKey_ == QLatin1String("name")     ? R::NameRole
+                                                         : R::CreatedRole);
+    list->setSortFilterRoles(roles);
+}
+
 void TaskFilterModel::setFilter(const QString &f)
 {
     if (f == filter_)
@@ -37,6 +59,7 @@ void TaskFilterModel::setGroupBySeries(bool on)
     if (on == group_)
         return;
     group_ = on;
+    tellSortFilterRoles();
     invalidate();
     emit groupBySeriesChanged();
 }
@@ -49,6 +72,7 @@ void TaskFilterModel::setSortKey(const QString &key)
     if (k == sortKey_)
         return;
     sortKey_ = k;
+    tellSortFilterRoles();
     invalidate();
     emit sortKeyChanged();
 }

@@ -14,10 +14,13 @@ Rectangle {
     color: Theme.glassHover
 
     readonly property var unfinished: ["downloading", "queued", "resolving", "verifying"]
-    // sums over every task's rows, recomputed when any of them changes
+    // sums over every task's rows: a change of any of them asks for a new sum, made at most 4 times a second (a
+    // burst of added or ticking tasks is one O(n) pass, not one per change)
     property int rev: 0
-    readonly property var totals: {
-        card.rev
+    property var totals: ({ done: 0, size: 0, unknown: 0, open: 0, slowest: -1 })
+    onRevChanged: if (!sumTimer.running) sumTimer.start()
+    Timer { id: sumTimer; interval: 250; onTriggered: card.totals = card.sum() }
+    function sum() {
         let done = 0, all_ = 0, size = 0, unknown = 0, open = 0
         const all = []
         for (let i = 0; i < rows.count; ++i) {
@@ -32,6 +35,7 @@ Rectangle {
         }
         return { done: size > 0 ? done : all_, size: size, unknown: unknown, open: open, slowest: Fmt.slowestEta(all) }
     }
+    Component.onCompleted: totals = sum()
     readonly property string status: {
         if (app.activeCount === 0) return Fmt.idleText(app.tasks.counts)
         const parts = [qsTr("%1 个在传输").arg(app.activeCount)]

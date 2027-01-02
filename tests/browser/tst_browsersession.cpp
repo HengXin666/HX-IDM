@@ -205,7 +205,13 @@ private slots:
         // unchanged within the recheck window, then read again
         QCOMPARE(s.cookieHeaderFor(QUrl(QStringLiteral("https://example.com/"))), QStringLiteral("a=1"));
         QTest::qWait(int(FirefoxSession::kRecheck.count()) + 100);
-        QCOMPARE(s.cookieHeaderFor(QUrl(QStringLiteral("https://example.com/"))), QStringLiteral("b=2"));
+        // a lookup never reads files itself: it serves the snapshot and a worker refreshes it
+        QElapsedTimer t;
+        t.start();
+        const QString first = s.cookieHeaderFor(QUrl(QStringLiteral("https://example.com/")));
+        QVERIFY2(t.elapsed() < 200, "the lookup waited for the refresh");
+        QVERIFY(first == QStringLiteral("a=1") || first == QStringLiteral("b=2"));
+        QTRY_COMPARE(s.cookieHeaderFor(QUrl(QStringLiteral("https://example.com/"))), QStringLiteral("b=2"));
         QCOMPARE(s.openPages().size(), 2);
         // the original db was only read
         QVERIFY(QFileInfo(fx.dir + QStringLiteral("/cookies.sqlite-wal")).size() > 0);

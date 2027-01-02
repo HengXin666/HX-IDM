@@ -54,6 +54,12 @@ AppWindow {
         else win.toast(qsTr("剪贴板里没有链接"), "info")
     }
     function showView(v) { go(v) }   // the tray's 设置
+    // a theme change (mode, skin, preset) with Theme.restyling on: every colour Behavior lands at once instead of
+    // hundreds of colour animations starting together over every page the PageHost keeps
+    function restyle(change) {
+        Theme.restyling = true
+        try { change() } finally { Theme.restyling = false }
+    }
     function filterTitle(f) {
         const names = { all: qsTr("全部任务"), downloading: qsTr("下载中"), completed: qsTr("已完成"),
                         paused: qsTr("已暂停"), failed: qsTr("已出错"), selecting: qsTr("待选择"), "cat:video": qsTr("视频"), "cat:audio": qsTr("音频"),
@@ -75,7 +81,7 @@ AppWindow {
     Connections {
         target: app
         function onSettingChanged(key, value) {
-            if (key === "appearance/theme") Theme.mode = value
+            if (key === "appearance/theme") win.restyle(() => Theme.mode = value)
         }
         function onClipboardLink(text) {
             win.toast(qsTr("剪贴板里有链接"), "info", 6000, qsTr("下载"), () => win.newDownload(text))
@@ -85,10 +91,46 @@ AppWindow {
         function onTaskFinished(name, ok, message) {
             // the ini store gives booleans back as "true" / "false" strings
             if (String(app.setting("general/notifyOnComplete", true)) === "false") return
-            notices.post({ title: ok ? qsTr("下载完成") : qsTr("下载失败"), text: ok ? name : name + "\n" + message,
-                           icon: ok ? "circle-check" : "circle-alert", tone: ok ? "success" : "danger",
-                           timeoutMs: 6000, handoff: false })
+            win.finished.push({ name: name, ok: ok, message: message })
+            if (!finishedFlush.running) finishedFlush.start()
         }
+    }
+
+    // Completion notices: what finished within 600 ms is one card, and while a card is still up the next ones join
+    // it (a burst of browser handoffs finishing is one card that counts up, not a card per file)
+    property var finished: []
+    property string finishedKey: ""
+    property int finishedOk: 0
+    property int finishedFailed: 0
+    property string finishedLast: ""
+    Timer { id: finishedFlush; interval: 600; onTriggered: win.flushFinished() }
+    function flushFinished() {
+        const batch = finished
+        finished = []
+        if (batch.length === 0) return
+        const live = finishedKey !== "" && notices.stateOf(finishedKey) !== ""
+        if (!live && batch.length === 1) {
+            const f = batch[0]
+            finishedOk = f.ok ? 1 : 0
+            finishedFailed = f.ok ? 0 : 1
+            finishedLast = f.name
+            finishedKey = notices.post({ title: f.ok ? qsTr("下载完成") : qsTr("下载失败"), text: f.ok ? f.name : f.name + "\n" + f.message,
+                                         icon: f.ok ? "circle-check" : "circle-alert", tone: f.ok ? "success" : "danger",
+                                         timeoutMs: 6000, handoff: false })
+            return
+        }
+        if (!live) { finishedOk = 0; finishedFailed = 0 }
+        for (const f of batch) {
+            if (f.ok) ++finishedOk; else ++finishedFailed
+            finishedLast = f.name
+        }
+        const title = finishedFailed === 0 ? qsTr("%1 个下载完成").arg(finishedOk)
+                    : finishedOk === 0 ? qsTr("%1 个下载失败").arg(finishedFailed)
+                    : qsTr("%1 个完成，%2 个失败").arg(finishedOk).arg(finishedFailed)
+        const card = { title: title, text: qsTr("最后一个：%1").arg(finishedLast),
+                       icon: finishedFailed === 0 ? "circle-check" : "circle-alert",
+                       tone: finishedFailed === 0 ? "success" : "warning", timeoutMs: 6000, handoff: false }
+        if (!live || !notices.update(finishedKey, card)) finishedKey = notices.post(card)
     }
 
     NoticeHost { id: notices; corner: "bottom-right" }

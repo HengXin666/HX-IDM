@@ -210,11 +210,12 @@ private slots:
         QVERIFY(spec["paths"].toObject().contains("/api/v1/tasks/{id}/selection"));
     }
 
-    // one version everywhere: project(VERSION) from CMake (passed in by tests/api/CMakeLists.txt) + the git build id
+    // one version everywhere: project(VERSION) from CMake (passed in by tests/api/CMakeLists.txt) + the git build id;
+    // a release build (-DHXIDM_RELEASE=ON) reports the plain project version
     void versionIsProjectVersionPlusBuildId()
     {
         const QString project = QStringLiteral(HXIDM_PROJECT_VERSION);
-        const QString full = project + u'-' + QStringLiteral(HXIDM_BUILD_ID);
+        const QString full = HXIDM_RELEASE ? project : project + u'-' + QStringLiteral(HXIDM_BUILD_ID);
         QCOMPARE(QStringLiteral(HXIDM_VERSION), project);
         QCOMPARE(QStringLiteral(HXIDM_VERSION_FULL), full);
         if (QStringLiteral(HXIDM_BUILD_ID) != QLatin1String("unknown"))

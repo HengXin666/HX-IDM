@@ -8,12 +8,19 @@
 // items: [{ key, tab, kind, kindText, url, title, code, provider, size, checked, status, statusText }]
 //   status: "new" | "task" (a task has this url) | "downloaded" (that task finished) | "exists" (same name + size in
 //   the download folder) | "dup" (an earlier tab has it; only that one counts for 全选)
+// tabs and items notify on their own (tabsChanged / itemsChanged, built once per change and shared), so ticking a
+// box or a task-list change does not rebuild the tab list; a task-list change re-checks statuses at most 4 times a
+// second and notifies only when a status moved. The download folder is stat'ed at most every 3 s. Pages that finish
+// while others still load are folded in at most 4 times a second (200 tabs: ~12 rebuilds, not 200), the last one at
+// once.
 #pragma once
 
 #include "PageDiscovery.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
+#include <QTimer>
 #include <QVariantList>
 #include <map>
 #include <optional>
@@ -29,9 +36,10 @@ class BrowserModel : public QObject {
     Q_PROPERTY(bool loadingTabs READ loadingTabs NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString note READ note NOTIFY changed)
-    Q_PROPERTY(QVariantList tabs READ tabs NOTIFY changed)
-    Q_PROPERTY(QVariantList items READ items NOTIFY changed)
-    Q_PROPERTY(int checkedCount READ checkedCount NOTIFY changed)
+    Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
+    Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
+    Q_PROPERTY(int itemCount READ itemCount NOTIFY itemsChanged)
+    Q_PROPERTY(int checkedCount READ checkedCount NOTIFY itemsChanged)
     Q_PROPERTY(int tabsMs READ tabsMs NOTIFY changed)   // how long the last tab listing took (off the UI thread)
 public:
     static constexpr int kParallel = 3;
@@ -45,6 +53,7 @@ public:
     QString note() const;
     QVariantList tabs() const;
     QVariantList items() const;
+    int itemCount() const { return int(m_items.size()); }
     int checkedCount() const;
     int tabsMs() const { return m_tabsMs; }
 
@@ -58,6 +67,8 @@ public:
 
 signals:
     void changed();
+    void tabsChanged();
+    void itemsChanged();
     void tabsLoaded();
     void pageDone(const QString &url);
     void added(int count);
@@ -78,7 +89,11 @@ private:
     void pump();
     void onScan(const QString &tab, const PageScan &scan);
     void rebuildItems();
-    void updateStatus();
+    void flushItems();     // a scan arrived since the last rebuild: rebuild and notify now
+    bool updateStatus();   // true when a status moved
+    bool fileExists(const QString &path, qint64 size);
+    void touchTabs();
+    void touchItems();
     Tab *findTab(const QString &url);
 
     TaskManager *m_tm;
@@ -92,6 +107,11 @@ private:
     bool m_probe = true;
     int m_tabsMs = -1;
     int m_tabsGen = 0;
+    bool m_itemsDirty = false;
+    QTimer *m_flush = nullptr;
+    mutable std::optional<QVariantList> m_tabsList, m_itemsList;   // what QML reads, built once per change
+    QHash<QString, bool> m_exists;                                  // path + size -> in the download folder
+    QElapsedTimer m_existsAge;
 };
 
 } // namespace hxidm::app

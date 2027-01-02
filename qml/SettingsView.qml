@@ -26,6 +26,12 @@ Page {
                                            "download/retries": qsTr("失败重试次数") })
     readonly property bool canRestart: typeof app.restart === "function"
     function restartNow() { if (canRestart) app.restart(); else Qt.quit() }
+    // Main.restyle when the window has it (a theme change without per-item colour animations)
+    function restyle(change) {
+        const w = view.Window.window
+        if (w && typeof w.restyle === "function") w.restyle(change)
+        else change()
+    }
     property var pendingRestart: []
     property string lastSaved: ""
 
@@ -144,7 +150,7 @@ Page {
                         size: "sm"
                         model: [qsTr("默认"), qsTr("靛青"), qsTr("翠绿"), qsTr("玫瑰"), qsTr("琥珀"), qsTr("锌灰")]
                         currentIndex: Math.max(0, skins.indexOf(Theme.skin))
-                        onActivated: i => { Theme.skin = skins[i]; app.setSetting("appearance/skin", skins[i]) }
+                        onActivated: i => { view.restyle(() => Theme.skin = skins[i]); app.setSetting("appearance/skin", skins[i]) }
                     }
                 }
                 SetRow {
@@ -155,7 +161,7 @@ Page {
                         size: "sm"
                         model: [qsTr("HX"), qsTr("磨砂"), qsTr("液态玻璃"), qsTr("Vetta")]
                         currentIndex: presets.indexOf(Theme.engine.presetName)
-                        onActivated: i => Theme.engine.applyPreset(presets[i])
+                        onActivated: i => view.restyle(() => Theme.engine.applyPreset(presets[i]))
                     }
                 }
             }
@@ -336,6 +342,7 @@ Page {
             title: qsTr("插件")
             iconName: "plug"
             Block {
+                id: pluginsBlock
                 keywords: qsTr("插件 plugin 解析 加速 钩子 扩展")
                 Text {
                     Layout.fillWidth: true
@@ -344,7 +351,21 @@ Page {
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.Wrap
                 }
-                PluginsPanel { Layout.fillWidth: true }
+                // the plugin cards are made when this section is first opened or searched (the 插件 page has the
+                // same panel; building it twice made the first visit to 设置 ~0.8 s slower)
+                Loader {
+                    id: pluginsHere
+                    Layout.fillWidth: true
+                    active: false
+                    asynchronous: !(view.Window.window && view.Window.window.shooting)
+                    sourceComponent: PluginsPanel {}
+                    Connections {
+                        target: settings
+                        function onCurrentIndexChanged() { if (view.navOrder[settings.currentIndex] === 4) pluginsHere.active = true }
+                        function onQueryChanged() { if (view.q !== "" && pluginsBlock.count > 0) pluginsHere.active = true }
+                    }
+                    Component.onCompleted: if (view.navOrder[settings.currentIndex] === 4) active = true
+                }
             }
         }
         SettingsSection {

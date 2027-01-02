@@ -2,6 +2,8 @@
 
 #include "TaskFormat.h"
 
+#include <QTimer>
+
 namespace hxidm::app {
 
 TaskListModel::TaskListModel(TaskManager *tasks, QObject *parent)
@@ -24,6 +26,8 @@ QVariant TaskListModel::data(const QModelIndex &index, int role) const
         return {};
     if (role == WaitReasonRole)
         return waitReason(rows_.at(index.row()));
+    if (role == CategoryRole && index.row() < cats_.size())
+        return cats_.at(index.row());
     if (QVariant *slot = listSlot(index.row(), role)) {
         if (!slot->isValid())
             *slot = roleValue(rows_.at(index.row()), role);
@@ -85,6 +89,18 @@ bool sameLayout(const QList<FileEntry> &a, const QList<FileEntry> &b)
     return true;
 }
 
+// what displayNameOf / categoryOf read: the name, the source, the engine and the file layout (not the bytes done)
+bool sameNameInputs(const TaskSnapshot &a, const TaskSnapshot &b)
+{
+    if (a.displayName != b.displayName || a.spec.source != b.spec.source || a.engine != b.engine
+        || a.files.size() != b.files.size())
+        return false;
+    for (qsizetype i = 0; i < a.files.size(); ++i)
+        if (a.files[i].path != b.files[i].path || a.files[i].size != b.files[i].size)
+            return false;
+    return true;
+}
+
 } // namespace
 
 QList<int> TaskListModel::changedRoles(const TaskSnapshot &a, const TaskSnapshot &b)
@@ -105,6 +121,18 @@ QList<int> TaskListModel::changedRoles(const TaskSnapshot &a, const TaskSnapshot
             break;
         case WaitReasonRole:
             changed = a.state != b.state || a.spec.queue != b.spec.queue;
+            break;
+        // stable roles: compare what they are made of, not two freshly built values (a progress tick changes none)
+        case SourceRole:
+        case SourceHostRole:
+        case TrackersRole: changed = a.spec.source != b.spec.source; break;
+        case MirrorsRole: changed = a.spec.mirrors != b.spec.mirrors; break;
+        case SaveDirRole: changed = a.spec.saveDir != b.spec.saveDir; break;
+        case CreatedRole: changed = a.createdAt != b.createdAt; break;
+        case NameRole:
+        case SeriesRole:
+        case CategoryRole:
+            changed = !sameNameInputs(a, b) && roleValue(a, role) != roleValue(b, role);
             break;
         default: changed = roleValue(a, role) != roleValue(b, role); break;
         }
@@ -267,8 +295,23 @@ void TaskListModel::refreshWaitReasons()
 
 void TaskListModel::touchQueued(const QString &queue)
 {
+    if (queue.isEmpty())
+        touchAll_ = true;
+    else
+        touchQueues_.insert(queue);
+    if (touchPending_)
+        return;
+    touchPending_ = true;
+    QTimer::singleShot(0, this, &TaskListModel::flushQueued);
+}
+
+void TaskListModel::flushQueued()
+{
+    const bool all = touchAll_;
+    const QSet<QString> queues = std::exchange(touchQueues_, {});
+    touchAll_ = touchPending_ = false;
     for (int r = 0; r < rows_.size(); ++r)
-        if (rows_.at(r).state == TaskState::Queued && (queue.isEmpty() || rows_.at(r).spec.queue == queue))
+        if (rows_.at(r).state == TaskState::Queued && (all || queues.contains(rows_.at(r).spec.queue)))
             emit dataChanged(index(r), index(r), {WaitReasonRole});
 }
 
@@ -291,6 +334,9 @@ void TaskListModel::reload()
     beginResetModel();
     rows_ = tasks_ ? tasks_->tasks() : QList<TaskSnapshot>{};
     lists_ = QList<ListRoles>(rows_.size());
+    cats_.clear();
+    for (const auto &t : std::as_const(rows_))
+        cats_.append(categoryOf(t));
     endResetModel();
     recount();
     bumpStateRev();
@@ -304,6 +350,7 @@ void TaskListModel::onAdded(TaskId id)
     beginInsertRows({}, int(rows_.size()), int(rows_.size()));
     rows_.append(*snap);
     lists_.append(ListRoles{});
+    cats_.append(categoryOf(*snap));
     endInsertRows();
     recount();
     bumpStateRev();
@@ -319,14 +366,20 @@ void TaskListModel::onChanged(TaskId id)
     const bool stateMoved = rows_.at(row).state != snap->state;
     const QString oldQueue = rows_.at(row).spec.queue;
     const bool queueMoved = oldQueue != snap->spec.queue;
-    const bool countsMove = stateMoved || queueMoved || categoryOf(rows_.at(row)) != categoryOf(*snap);
+    const bool nameMoved = !sameNameInputs(rows_.at(row), *snap);
+    const QString category = nameMoved ? categoryOf(*snap) : cats_.at(row);
+    const bool countsMove = stateMoved || queueMoved || category != cats_.at(row);
     QList<int> roles = changedRoles(rows_.at(row), *snap);
     rows_[row] = *snap;
+    cats_[row] = category;
     for (int role : roles)
         if (QVariant *slot = listSlot(row, role))
             *slot = QVariant();
     if (!roles.isEmpty()) {
-        roles.append(Qt::DisplayRole);   // TaskFilterModel sorts / filters on DisplayRole changes
+        // TaskFilterModel sorts / filters on DisplayRole changes: only when something it sorts or filters by moved,
+        // so a progress tick under the time sort is a plain dataChanged, never a re-sort of the row
+        if (std::any_of(roles.cbegin(), roles.cend(), [this](int r) { return sortFilterRoles_.contains(r); }))
+            roles.append(Qt::DisplayRole);
         emit dataChanged(index(row), index(row), roles);
     }
     emit taskUpdated(id.value);
@@ -350,6 +403,7 @@ void TaskListModel::onRemoved(TaskId id)
     const QString queue = rows_.at(row).spec.queue;
     rows_.removeAt(row);
     lists_.removeAt(row);
+    cats_.removeAt(row);
     endRemoveRows();
     recount();
     bumpStateRev();
@@ -358,10 +412,11 @@ void TaskListModel::onRemoved(TaskId id)
 
 void TaskListModel::recount()
 {
-    QVariantMap c;
+    QHash<QString, int> n;
     QHash<QString, int> taken;
-    auto bump = [&c](const QString &k) { c[k] = c.value(k).toInt() + 1; };
-    for (const auto &t : rows_) {
+    auto bump = [&n](const QString &k) { ++n[k]; };
+    for (qsizetype i = 0; i < rows_.size(); ++i) {
+        const TaskSnapshot &t = rows_.at(i);
         bump(QStringLiteral("all"));
         if (isActive(t.state))
             bump(QStringLiteral("downloading"));
@@ -379,9 +434,12 @@ void TaskListModel::recount()
             bump(QStringLiteral("paused"));
         if (t.state == TaskState::Failed)
             bump(QStringLiteral("failed"));
-        bump(QStringLiteral("cat:") + categoryOf(t));
+        bump(QStringLiteral("cat:") + cats_.at(i));
         bump(QStringLiteral("queue:") + t.spec.queue);
     }
+    QVariantMap c;
+    for (auto it = n.cbegin(); it != n.cend(); ++it)
+        c.insert(it.key(), it.value());
     slotsTaken_ = taken;
     if (c != counts_) {
         counts_ = c;

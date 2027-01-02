@@ -27,8 +27,12 @@ Page {
         }))
     readonly property int rowsChecked: rows.filter(r => r.checked).length
     readonly property bool anyLoading: tabs.some(t => t.state === "loading")
-
-    function tabOf(url) { return tabs.find(t => t.url === url) }
+    // url -> title, once per tab change (a row's second line names its tab)
+    readonly property var tabTitles: {
+        const m = {}
+        for (const t of tabs) m[t.url] = t.title
+        return m
+    }
     function discoverCurrent() { model.discover(currentTab === "" ? [] : [currentTab]) }
 
     Component.onCompleted: if (model.available) model.refreshTabs()
@@ -81,20 +85,23 @@ Page {
             SidebarItem {
                 text: qsTr("全部标签页")
                 iconName: "layers"
-                count: page.model.items.length
+                count: page.model.itemCount
                 selected: page.currentTab === ""
                 onClicked: page.currentTab = ""
             }
+            // indexed like the item list: a tab's state or count changing updates its row instead of making every
+            // row again (a new JS array as the model resets the view)
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: page.tabs
+                model: page.tabs.length
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {}
                 delegate: SidebarItem {
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: page.tabs[index] || ({})
                     width: ListView.view.width
                     text: modelData.title
                     iconName: modelData.state === "loading" ? "loader-circle" : modelData.needsLogin ? "lock"
@@ -204,7 +211,7 @@ Page {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: (page.currentTab === "" ? (page.tabOf(row.item.tab) || {}).title + " · " : "") + (row.item.url || "")
+                                text: (page.currentTab === "" ? (page.tabTitles[row.item.tab] || "") + " · " : "") + (row.item.url || "")
                                 color: Theme.textFaint
                                 font.pixelSize: Theme.fontSmall
                                 elide: Text.ElideMiddle
