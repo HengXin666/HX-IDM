@@ -1,10 +1,11 @@
-// Script netdisk resolvers (lanzou) against local fake servers, and the hx.fetch options they rely on.
+// Script netdisk resolvers (lanzou, tianyi) against local fake servers, and the hx.fetch options they rely on.
 #include "testhttpserver.h"
 #include "testregistry.h"
 
 #include "plugin/pluginhost.h"
 #include "testdata.h"
 #include "testlanzou.h"
+#include "testtianyi.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -72,7 +73,7 @@ private slots:
         writeFile(extra.filePath("fetch/main.js"), kFetchScript);
         host = std::make_unique<PluginHost>(registry, QStringList{QStringLiteral(HXIDM_SOURCE_PLUGINS), extra.path()}, store);
         host->loadAll();
-        for (const char *id : {"hx.lanzou", "t.fetch"}) {
+        for (const char *id : {"hx.lanzou", "hx.tianyi", "t.fetch"}) {
             const PluginRecord *rec = nullptr;
             for (const PluginRecord &p : host->plugins())
                 rec = p.info.id == QLatin1String(id) ? &p : rec;
@@ -219,6 +220,89 @@ private slots:
         const ResolveResult res = await(registry.resolver("hx.lanzou")->resolve(QUrl(server.url("/idead")), {}));
         QVERIFY(res.items.isEmpty());
         QVERIFY2(res.error.contains("不存在"), qPrintable(res.error));
+    }
+
+    void tianyiNeedsLogin()
+    {
+        FakeTianyi fake(server);
+        QVERIFY(host->configure("hx.tianyi", {{"webBase", server.url("")}, {"apiBase", server.url("")}}));
+        const qsizetype before = server.requests.size();
+        const ResolveResult res = await(registry.resolver("hx.tianyi")->resolve(QUrl("https://cloud.189.cn/t/fileA"), {}));
+        QVERIFY(res.needsLogin);
+        QVERIFY(res.items.isEmpty());
+        QCOMPARE(server.requests.size(), before);   // nothing sent without a cookie
+    }
+
+    void tianyiSingleFile()
+    {
+        FakeTianyi fake(server);
+        QVERIFY(host->configure("hx.tianyi", {{"webBase", server.url("")}, {"apiBase", server.url("")}}));
+        Resolver *r = registry.resolver("hx.tianyi");
+        const ResolveResult res = await(r->resolve(QUrl("https://cloud.189.cn/t/fileA"), {{"Cookie", FakeTianyi::kCookie}}));
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QCOMPARE(titles(res), QStringList{"a.mkv"});
+        QCOMPARE(res.items.first().url, server.url("/cdn/f1?s=11&sig=1"));
+        QCOMPARE(res.items.first().size, 1234);
+        QCOMPARE(fake.badSignatures, 0);
+        QCOMPARE(fake.ssoCookies, (QList<QByteArray>{FakeTianyi::kCookie, FakeTianyi::kCookie}));
+        QVERIFY(!res.items.first().headers.contains("Cookie"));   // the direct link is signed; the login stays home
+
+        const ResolveResult gone = await(r->resolve(QUrl("https://cloud.189.cn/web/share?code=nope"), {{"Cookie", FakeTianyi::kCookie}}));
+        QVERIFY2(gone.error.contains("分享不存在"), qPrintable(gone.error));
+        QVERIFY(!gone.needsLogin);
+    }
+
+    void tianyiFolderWithAccessCode()
+    {
+        FakeTianyi fake(server);
+        QVERIFY(host->configure("hx.tianyi", {{"webBase", server.url("")}, {"apiBase", server.url("")}}));
+        Resolver *r = registry.resolver("hx.tianyi");
+        const QHash<QString, QString> login{{"Cookie", FakeTianyi::kCookie}};
+        ResolveResult res = await(r->resolve(QUrl("https://cloud.189.cn/t/dirB"), login));
+        QVERIFY2(res.error.contains("访问码"), qPrintable(res.error));
+        res = await(r->resolve(QUrl("https://cloud.189.cn/t/dirB?pwd=zzzz"), login));
+        QVERIFY2(res.error.contains("访问码不对"), qPrintable(res.error));
+
+        res = await(r->resolve(QUrl("https://cloud.189.cn/t/dirB?pwd=ab12"), login), 20000);
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QCOMPARE(res.items.size(), 102);
+        QCOMPARE(res.items.first().title, QStringLiteral("合集_第1期/part000.rar"));
+        QCOMPARE(res.items.at(99).title, QStringLiteral("合集_第1期/sub_dir/inner.txt"));
+        QCOMPARE(res.items.last().title, QStringLiteral("合集_第1期/part100.rar"));
+        QCOMPARE(res.items.last().url, server.url("/cdn/p100?s=22&sig=1"));
+        QCOMPARE(res.items.at(99).size, 5);
+        QCOMPARE(res.items.first().extra.value("md5").toString(), "MD5-p0");
+        QCOMPARE(res.items.first().extra.value("share.code").toString(), "ab12");
+        QCOMPARE(res.items.first().extra.value("group.name").toString(), QStringLiteral("合集_第1期"));
+        QCOMPARE(fake.badSignatures, 0);
+    }
+
+    void tianyiRefreshesTokenThenFallsBackToCookie()
+    {
+        FakeTianyi fake(server);
+        QVERIFY(host->configure("hx.tianyi", {{"webBase", server.url("")}, {"apiBase", server.url("")},
+                                              {"cookie", FakeTianyi::kCookie}}));   // the settings cookie when core gives none
+        Resolver *r = registry.resolver("hx.tianyi");
+        // A cached token that went stale: one fresh ssoH5 round, then the link
+        fake.expireFirstTokens = 1000;
+        ResolveResult res = await(r->resolve(QUrl("https://cloud.189.cn/t/fileA"), {}));
+        QVERIFY2(res.needsLogin, qPrintable(res.error));
+        QVERIFY2(res.error.contains("登录"), qPrintable(res.error));
+        fake.expireFirstTokens = fake.tokenIssued;   // every token so far is dead, the next one works
+        res = await(r->resolve(QUrl("https://cloud.189.cn/t/fileA"), {}));
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QCOMPARE(res.items.first().url, server.url("/cdn/f1?s=11&sig=1"));
+
+        // No accessToken from ssoH5 at all: the web endpoint with the cookie
+        fake.ssoGivesToken = false;
+        res = await(r->resolve(QUrl("https://cloud.189.cn/t/fileA"), {{"Cookie", "COOKIE_LOGIN_USER=other"}}));
+        QVERIFY(res.needsLogin);   // that cookie is not logged in
+        // The token cached for this cookie is tried first; once it fails a fresh one is asked for, none comes,
+        // and the cookie path answers
+        fake.expireFirstTokens = 1000;
+        res = await(r->resolve(QUrl("https://cloud.189.cn/t/fileA"), {{"Cookie", FakeTianyi::kCookie}}));
+        QVERIFY2(res.error.isEmpty(), qPrintable(res.error));
+        QCOMPARE(res.items.first().url, server.url("/web/f1"));
     }
 
     // Real share, anonymous: resolve, turn the first folder entry into its link, then read 1 byte of the file
