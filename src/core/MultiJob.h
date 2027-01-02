@@ -12,6 +12,7 @@
 #include <hxidm/plugin.h>
 
 #include <QTimer>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -29,6 +30,10 @@ public:
     // taskConnections overrides it), shared evenly by the files that are moving; when fewer files are left,
     // each gets more. A file in its last kTailBytes (or last ~2 s) no longer counts as moving: the next file
     // starts then, so its probe and TLS handshakes overlap the tail instead of leaving a gap.
+    // The overlap is paid from the same budget (#30): every running file holds its limit (after a lowering, what
+    // it still reports open), and a file starts or grows only into what is left, so the next file gets the
+    // connections of the one ending as they come free. Total open never exceeds the budget.
+    static constexpr auto kReportLag = std::chrono::milliseconds(400);   // a job's progress() is up to ~300 ms old
 
     static bool isState(const QByteArray &blob);
     // plans: a fresh resolve (planItems, accelerated); otherwise ctx.resumeState must hold a saveState()
@@ -60,6 +65,8 @@ private:
         TaskProgress last;     // last report of its job, kept while no job runs
         bool tailing = false;  // its job is in its last bytes: the next file may start
         int connections = 0;   // last setMaxConnections sent to its job
+        int over = 0;          // after a lowering: connections that may still be open above the limit
+        std::chrono::steady_clock::time_point limitAt;   // when the job got its limit: older reports miss it
         std::unique_ptr<Job, JobDrop> job;
     };
 
@@ -76,6 +83,9 @@ private:
     int budget() const;
     int moving() const;            // running parts that are not tailing
     int partConnections(int movingFiles) const;
+    int held(const Part &p) const;   // connections of the budget the part may have open now
+    int freeConnections() const;
+    void setLimit(Part &p, int n);
     void rebalance();
     void onTick();
     void stopTicking();

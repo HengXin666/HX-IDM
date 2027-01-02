@@ -234,18 +234,50 @@ int MultiJob::partConnections(int movingFiles) const
     return std::clamp(budget() / std::max(1, movingFiles), 1, kMaxPartConnections);
 }
 
-// Gives every moving file its even share of the budget; a tailing file keeps what it has (it cannot split
-// any more, and lowering it would not close its connections anyway).
+int MultiJob::held(const Part &p) const
+{
+    return p.job ? std::max(p.connections, p.over) : 0;
+}
+
+int MultiJob::freeConnections() const
+{
+    int used = 0;
+    for (const auto &p : m_parts)
+        used += held(p);
+    return budget() - used;
+}
+
+void MultiJob::setLimit(Part &p, int n)
+{
+    if (!p.job || n == p.connections)
+        return;
+    if (n < p.connections)   // lowering closes nothing: the open ones still count until the job reports them gone
+        p.over = std::max(p.over, p.connections);
+    p.limitAt = std::chrono::steady_clock::now();
+    p.connections = n;
+    p.job->setMaxConnections(n);
+}
+
+// Gives every moving file its even share of the budget, out of what the others do not hold; a tailing file keeps
+// what it has (it cannot split any more, and lowering it would not close its connections anyway) until it ends.
 void MultiJob::rebalance()
 {
     if (m_maxConnections <= 0)
         return;
     const int share = partConnections(moving());
     for (auto &p : m_parts) {
-        if (!p.job || p.tailing || p.connections == share)
+        if (p.job && !p.tailing && p.connections > share)
+            setLimit(p, share);
+    }
+    int spare = freeConnections();
+    for (auto &p : m_parts) {
+        if (spare <= 0)
+            break;
+        if (!p.job || p.tailing || p.connections >= share)
             continue;
-        p.connections = share;
-        p.job->setMaxConnections(share);
+        const int add = std::min(share - p.connections, spare);
+        setLimit(p, p.connections + add);
+        spare -= add;
     }
 }
 
@@ -255,12 +287,21 @@ void MultiJob::onTick()
         return stopTicking();
     qint64 done = 0;
     bool changed = false;
+    const auto now = std::chrono::steady_clock::now();
     for (auto &p : m_parts) {
         if (!p.wanted)
             continue;
         const TaskProgress pr = partProgress(p);
         done += pr.done;
-        if (!p.job || p.tailing)
+        if (!p.job)
+            continue;
+        // After a lowering: what it still has open, once its report was made under the new limit
+        if (p.over > 0 && now - p.limitAt >= kReportLag) {
+            const int over = std::min(p.over, pr.connections);
+            changed = changed || over < p.over;
+            p.over = over > p.connections ? over : 0;
+        }
+        if (p.tailing)
             continue;
         // In its last bytes: a file that moves bytes and has less left than 4 MiB or ~2 s of its speed
         const qint64 left = pr.total - pr.done;
@@ -301,12 +342,17 @@ void MultiJob::pumpOnce()
     int starting = 0;
     for (const auto &p : m_parts)
         starting += p.wanted && !p.done && !p.failed && !p.job ? 1 : 0;
-    const int share = partConnections(active + std::min(starting, std::max(0, m_parallel - active)));
-    // at most m_parallel moving files, plus one successor per file in its tail
+    const int fair = partConnections(active + std::min(starting, std::max(0, m_parallel - active)));
+    int spare = freeConnections();
+    // at most m_parallel moving files, plus one successor per file in its tail, each out of what is left
     for (int i = 0; i < int(m_parts.size()) && active < m_parallel && running < 2 * m_parallel; ++i) {
         Part &p = m_parts[i];
         if (!p.wanted || p.done || p.failed || p.job)
             continue;
+        if (m_maxConnections > 0 && spare <= 0)
+            break;
+        const int share = std::min(fair, std::max(1, spare));
+        spare -= share;
         Engine *engine = m_engineFor(p.spec);
         if (!engine) {
             markFailed(i, {TaskError::Kind::Protocol, QStringLiteral("no engine for %1").arg(p.spec.source), false});
@@ -324,6 +370,8 @@ void MultiJob::pumpOnce()
         p.job.reset(job.release());
         p.tailing = false;
         p.connections = m_maxConnections > 0 ? share : 0;
+        p.over = 0;
+        p.limitAt = std::chrono::steady_clock::now();
         Job *j = p.job.get();
         // Each handler checks it still belongs to the part's current job: a stopped job may still have posted
         auto mine = [this, i, j] { return m_parts[i].job.get() == j; };
@@ -564,8 +612,13 @@ void MultiJob::setFileWanted(qint32 index, bool wanted)
 void MultiJob::setMaxConnections(int n)
 {
     m_maxConnections = n;
-    for (auto &p : m_parts)
+    for (auto &p : m_parts) {
+        if (!p.job || p.tailing)
+            continue;
+        p.over = std::max(p.over, p.connections);   // still open until the job reports otherwise
+        p.limitAt = std::chrono::steady_clock::now();
         p.connections = 0;   // every moving file gets the new share
+    }
     rebalance();
 }
 
